@@ -1,5 +1,11 @@
 # @fevex/core
 
+## 0.1.0-alpha.19
+
+### Minor Changes
+
+- 0078249: Pass the submitted input to the HTTP handler's onRunStarted callback so hosts can persist the original user message with the run.
+
 ## 0.1.0-alpha.18
 
 ### Minor Changes
