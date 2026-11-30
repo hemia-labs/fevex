@@ -1532,3 +1532,208 @@ textarea:focus-visible {
     @apply font-sans;
   }
 }
+
+.unfol-dashboard {
+  margin-block: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--card);
+  color: var(--card-foreground);
+}
+
+.unfol-dashboard-body {
+  display: grid;
+  gap: 1rem;
+}
+
+.unfol-dashboard label, .unfol-sales-total, .unfol-dashboard figure {
+  display: grid;
+  gap: 0.375rem;
+  margin: 0;
+}
+
+.unfol-dashboard input {
+  justify-self: start;
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  padding: 0.375rem;
+  color: inherit;
+  color-scheme: dark;
+}
+
+.unfol-dashboard h2, .unfol-sales-total strong {
+  font-size: 1.1rem;
+  font-weight: 650;
+}
+
+.unfol-sales-chart {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.unfol-sales-chart li {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  gap: 0.5rem;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.unfol-sales-track {
+  height: 0.625rem;
+  border-radius: 0.25rem;
+  background: var(--muted);
+}
+
+.unfol-sales-track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #818cf8;
+}
+
+.unfol-dashboard [role="status"], .unfol-dashboard [role="alert"] {
+  margin-block: 0.5rem 0;
+}
+
+.unfol-dashboard [role="alert"] button {
+  text-decoration: underline;
+}
+
+.erp-review-page {
+  width: min(calc(100% - 2rem), 46rem);
+  margin: 2rem auto;
+  display: grid;
+  gap: 1rem;
+}
+
+.erp-review-page h1 {
+  margin: 0;
+  font-size: 1.6rem;
+  font-weight: 700;
+}
+
+.erp-review-page a {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.erp-review-page .unfol-dashboard {
+  display: grid;
+  gap: 1rem;
+  margin: 0;
+}
+
+.erp-review-page fieldset {
+  min-width: 0;
+  padding: 0;
+  border: none;
+}
+
+.erp-review-start, .erp-review-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.erp-review-start label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.erp-review-preparation {
+  display: grid;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.erp-review-preparation legend {
+  margin-bottom: 0.5rem;
+}
+
+.erp-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.erp-review-form ul, .erp-review-results {
+  width: 100%;
+  display: grid;
+  gap: 0.75rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.erp-review-form li {
+  display: grid;
+  grid-template-columns: min-content 1fr minmax(6rem, max-content);
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.erp-review-form li span {
+  color: var(--muted-foreground);
+}
+
+.erp-review-preparation select, .erp-review-form select, .erp-review-button {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.erp-review-button {
+  cursor: pointer;
+}
+
+.erp-review-button:disabled {
+  opacity: 0.6;
+}
+
+.erp-tool-save, .erp-tool-menu ul {
+  display: grid;
+  gap: 0.65rem;
+  margin: 0;
+}
+
+.erp-tool-menu ul {
+  padding: 0;
+  list-style: none;
+}
+
+.erp-tool-menu li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.erp-tool-save input {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--background);
+}
+
+.erp-tool-save dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.35rem 0.75rem;
+  margin: 0;
+}
+
+.erp-tool-save dt {
+  color: var(--muted-foreground);
+}
+
+.erp-tool-save dd {
+  margin: 0;
+}

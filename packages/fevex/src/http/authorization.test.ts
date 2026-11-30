@@ -33,7 +33,7 @@ describe('HTTP resource authorization', () => {
   test('gates every operation before touching the store', async () => {
     const calls: string[] = [];
     const access: FevexHttpAccess[] = [];
-    const started: Array<{ id: string; actor?: string }> = [];
+    const started: Array<{ id: string; actor?: string; input?: unknown }> = [];
     const startContexts: unknown[] = [];
     const app = {
       async startAgent(_name: string, request: { context?: unknown }) {
@@ -78,8 +78,8 @@ describe('HTTP resource authorization', () => {
         access.push(value);
         return value.context?.identity?.actor?.id === 'alice';
       },
-      onRunStarted(run, context) {
-        started.push({ id: run.id, actor: context?.identity?.actor?.id });
+      onRunStarted(run, context, input) {
+        started.push({ id: run.id, actor: context?.identity?.actor?.id, input });
       },
     });
 
@@ -155,9 +155,9 @@ describe('HTTP resource authorization', () => {
       'recoverRun',
     ]));
     expect(started).toEqual([
-      { id: 'run-1', actor: 'alice' },
-      { id: 'run-1', actor: 'alice' },
-      { id: 'run-1', actor: 'alice' },
+      { id: 'run-1', actor: 'alice', input: 'hello' },
+      { id: 'run-1', actor: 'alice', input: 'hello' },
+      { id: 'run-1', actor: 'alice', input: 'hello' },
     ]);
     expect(startContexts).toEqual([alice, alice, alice]);
   });

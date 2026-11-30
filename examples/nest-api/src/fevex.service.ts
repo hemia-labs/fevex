@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { resolve } from 'node:path';
 import { createResearchConnections, createResearchFixtures } from '../../research/agent';
 import { evaluateResearch } from '../../research/evaluation';
@@ -30,7 +30,13 @@ import {
   realPreviewFrameSource,
   type PreviewFrameSource,
 } from './preview.frame-source';
-import { createSQLiteRunStore } from '@fevex/sqlite';
+import { CatalogedArtifactStore, FileSystemArtifactStore } from '@fevex/core/artifacts';
+import { createSQLiteArtifactCatalog, createSQLiteRunStore } from '@fevex/sqlite';
+import { createViewTool, UnfolChat, unfolAgent, unfolAgentCatalog } from './unfol';
+import { UnfolFixture } from './unfol.fixture';
+import { ErpReviews } from './erp-review';
+import { erpAgents } from './erp-agents';
+import { erpAgentWorkflow, erpPlanningAgent, erpReviewWorkflow, erpVerificationAgent } from '../../unfol/erp-review';
 import {
   agentCatalog,
   agents,
@@ -41,6 +47,8 @@ import {
   workflowCatalog,
   workflows,
 } from './agents.config';
+
+const internalErpRuns = new Set([erpReviewWorkflow, erpAgentWorkflow, erpPlanningAgent, erpVerificationAgent]);
 
 @Injectable()
 export class FevexService {
@@ -63,8 +71,19 @@ export class FevexService {
   );
   readonly previewFrameSource: PreviewFrameSource;
 
+  readonly unfolDirectory = process.env.FEVEX_UNFOL_DIR;
+  private readonly unfol?: UnfolChat;
+  private readonly erpReviews?: ErpReviews;
+
   constructor() {
-    const configured = createModels();
+    const fixture = this.unfolDirectory && process.env.FEVEX_UNFOL_TEST === '1' ? new UnfolFixture() : undefined;
+    const configured: ReturnType<typeof createModels> = fixture ? {
+      models: { default: fixture.agent(), openai: fixture.erpModel() },
+      catalog: [
+        { id: 'default', provider: undefined, model: 'fixture', efforts: ['provider-default'] },
+        { id: 'openai', provider: 'openai', model: 'erp-fixture', efforts: ['provider-default'] },
+      ],
+    } : createModels();
     this.models = configured.models;
     this.modelCatalog = configured.catalog;
     const sandbox: Sandbox = createLocalSandbox({
@@ -90,11 +109,39 @@ export class FevexService {
           accountsHeaders: process.env.RESEARCH_API_TOKEN ? { authorization: `Bearer ${process.env.RESEARCH_API_TOKEN}` } : undefined,
         })
       : createResearchFixtures(this.researchDocumentsPath);
+    const artifactCatalog = this.unfolDirectory ? createSQLiteArtifactCatalog({
+      filename: process.env.FEVEX_UNFOL_ARTIFACT_CATALOG ?? '.fevex/artifact-catalog.sqlite',
+    }) : undefined;
+    const artifacts = artifactCatalog && new CatalogedArtifactStore({
+      store: new FileSystemArtifactStore({ rootDir: process.env.FEVEX_UNFOL_ARTIFACTS ?? '.fevex/artifacts' }),
+      catalog: artifactCatalog,
+    });
+    const createView = this.unfolDirectory
+      ? createViewTool(this.unfolDirectory, fixture?.generator() ?? configured.models.default, fixture)
+      : undefined;
+    if (createView) {
+      this.unfol = new UnfolChat(process.env.FEVEX_UNFOL_CHAT_DB ?? '.fevex/unfol-chat.sqlite', this.authorization, fixture);
+    }
+    if (this.unfolDirectory) {
+      this.erpReviews = new ErpReviews(
+        this.unfolDirectory,
+        process.env.FEVEX_UNFOL_REVIEWS_DB ?? '.fevex/erp-reviews.sqlite',
+        process.env.FEVEX_UNFOL_ERP_DB ?? '.fevex/mock-erp.sqlite',
+        configured.models.openai,
+      );
+    }
+    const openai = configured.models.openai;
+    const agentReview = openai && this.erpReviews;
     this.fevex = createFevex({
       models: configured.models,
-      agents,
-      workflows,
-      tools,
+      agents: [...agents, ...(createView ? [unfolAgent] : []), ...(agentReview ? erpAgents : [])],
+      workflows: [
+        ...workflows,
+        ...(this.erpReviews ? [this.erpReviews.workflow()] : []),
+        ...(agentReview ? [agentReview.agentWorkflow()] : []),
+      ],
+      tools: [...tools, ...(createView ? [createView] : []), ...(agentReview ? agentReview.agentTools(openai) : [])],
+      artifacts,
       connections: [...connections, ...researchConnections],
       contextProviders,
       memoryStore,
@@ -113,8 +160,25 @@ export class FevexService {
     const handler = createFevexHttpHandler({
       fevex: this.fevex,
       maxConnections: envPositiveInteger('FEVEX_MAX_CONNECTIONS', 64),
-      authorize: (access) => this.authorization.authorize(access),
-      onRunStarted: (run, context) => this.authorization.claim(run, context),
+      authorize: (access) =>
+        !(access.action === 'start' && internalErpRuns.has(access.name)) && this.authorization.authorize(access),
+      artifacts,
+      artifactCatalog,
+      authorizeArtifact: async (access) => {
+        if (access.action !== 'read' || !artifactCatalog) return false;
+        if (access.kind === 'artifacts') {
+          return this.authorization.authorize({ action: 'read', runId: access.runId, context: access.context });
+        }
+        const tenantId = access.context?.attributes?.tenantId;
+        if (typeof tenantId !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(access.artifactId)) return false;
+        const record = await artifactCatalog.get(access.artifactId, { tenantId });
+        return !!record?.runId
+          && this.authorization.authorize({ action: 'read', runId: record.runId, context: access.context });
+      },
+      onRunStarted: (run, context, input) => {
+        this.authorization.claim(run, context);
+        this.unfol?.recordTurn(run, input);
+      },
       onError: (error, problem) => {
         this.logger.error(
           `${problem.code} ${problem.instance}: ${errorMessage(error)}`,
@@ -126,13 +190,73 @@ export class FevexService {
   }
 
   listAgents() {
-    return agentCatalog.map(({ name, label, description, instructions, examples }) => ({
+    return (this.unfol ? [...agentCatalog, unfolAgentCatalog] : agentCatalog).map(({ name, label, description, instructions, examples }) => ({
       name,
       label,
       description,
       instructions,
       examples,
     }));
+  }
+
+  unfolHistory(sessionId: string, authorization?: string) {
+    return this.requireUnfol().history(this.fevex, sessionId, authorization);
+  }
+
+  unfolSales(sessionId: string, month: unknown, authorization?: string) {
+    return this.requireUnfol().sales(sessionId, month, authorization);
+  }
+
+  saveUnfolMonth(sessionId: string, runId: string, toolCallId: string, body: unknown, authorization?: string) {
+    return this.requireUnfol().saveMonth(this.fevex, sessionId, runId, toolCallId, body, authorization);
+  }
+
+  createErpReview(body: unknown, authorization?: string) {
+    return this.requireErpReviews().create(this.fevex, body, authorization);
+  }
+
+  getErpReview(id: string, authorization?: string) {
+    return this.requireErpReviews().get(this.fevex, id, authorization);
+  }
+
+  saveErpReview(id: string, body: unknown, authorization?: string) {
+    return this.requireErpReviews().save(this.fevex, id, body, authorization);
+  }
+
+  decideErpReview(id: string, body: unknown, authorization?: string) {
+    return this.requireErpReviews().decide(this.fevex, id, body, authorization);
+  }
+
+  retryErpConflicts(id: string, authorization?: string) {
+    return this.requireErpReviews().retryConflicts(this.fevex, id, authorization);
+  }
+
+  listErpTools(authorization?: string) {
+    return this.requireErpReviews().listTools(authorization);
+  }
+
+  saveErpTool(reviewId: string, body: unknown, authorization?: string) {
+    return this.requireErpReviews().saveAsTool(this.fevex, reviewId, body, authorization);
+  }
+
+  runErpTool(toolId: string, body: unknown, authorization?: string) {
+    return this.requireErpReviews().runTool(this.fevex, toolId, body, authorization);
+  }
+
+  private requireErpReviews() {
+    if (!this.erpReviews) throw new NotFoundException();
+    return this.erpReviews;
+  }
+
+  unfolFixture() {
+    const fixture = this.requireUnfol().fixture;
+    if (!fixture) throw new NotFoundException();
+    return fixture;
+  }
+
+  private requireUnfol() {
+    if (!this.unfol) throw new NotFoundException();
+    return this.unfol;
   }
 
   listWorkflows() {
@@ -240,8 +364,9 @@ function createModels() {
       `Set ${provider === 'openai' ? 'OPENAI_API_KEY' : 'DEEPSEEK_API_KEY'} to run the example.`,
     );
   }
+  const gateways: Record<string, ModelGateway> & { default: ModelGateway } = { default: defaultModel, ...models };
   return {
-    models: { default: defaultModel, ...models },
+    models: gateways,
     catalog: Object.entries(models).map(([id, gateway]) => ({
       id,
       provider: gateway.metadata?.provider,

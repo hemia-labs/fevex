@@ -1,5 +1,10 @@
 import { once } from 'node:events';
-import { All, BadRequestException, Body, Controller, Get, Post, Req, Res } from '@nestjs/common';
+import { createReadStream, existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import {
+  All, BadRequestException, Body, Controller, Get, Headers as RequestHeaders, NotFoundException,
+  Param, Patch, Post, Query, Req, Res, StreamableFile,
+} from '@nestjs/common';
 import { FevexService } from './fevex.service';
 
 @Controller()
@@ -43,12 +48,96 @@ export class AgentsController {
     } finally { res.off('close', abort); }
   }
 
+  @Get('unfol/runtime.mjs')
+  unfolRuntime() {
+    const directory = this.fevex.unfolDirectory;
+    if (!directory) throw new NotFoundException();
+    const path = resolve(directory, 'runtime.mjs');
+    if (!existsSync(path)) throw new NotFoundException();
+    return new StreamableFile(createReadStream(path), { type: 'text/javascript; charset=utf-8' });
+  }
+
+  @Get('unfol/chat/:sessionId')
+  unfolHistory(@Param('sessionId') id: string, @RequestHeaders('authorization') auth?: string) {
+    return this.fevex.unfolHistory(id, auth);
+  }
+
+  @Get('unfol/chat/:sessionId/sales')
+  unfolSales(@Param('sessionId') id: string, @Query('month') month: unknown, @RequestHeaders('authorization') auth?: string) {
+    return this.fevex.unfolSales(id, month, auth);
+  }
+
+  @Patch('unfol/chat/:sessionId/runs/:runId/dashboards/:toolCallId')
+  unfolMonth(
+    @Param('sessionId') id: string, @Param('runId') runId: string,
+    @Param('toolCallId') toolCallId: string, @Body() body: unknown, @RequestHeaders('authorization') auth?: string,
+  ) {
+    return this.fevex.saveUnfolMonth(id, runId, toolCallId, body, auth);
+  }
+
+  @Post('unfol/erp-reviews')
+  createErpReview(@Body() body: unknown, @RequestHeaders('authorization') auth?: string) {
+    return this.fevex.createErpReview(body, auth);
+  }
+
+  @Get('unfol/erp-reviews/:id')
+  getErpReview(@Param('id') id: string, @RequestHeaders('authorization') auth?: string) {
+    return this.fevex.getErpReview(id, auth);
+  }
+
+  @Patch('unfol/erp-reviews/:id')
+  saveErpReview(@Param('id') id: string, @Body() body: unknown, @RequestHeaders('authorization') auth?: string) {
+    return this.fevex.saveErpReview(id, body, auth);
+  }
+
+  @Post('unfol/erp-reviews/:id/decision')
+  decideErpReview(@Param('id') id: string, @Body() body: unknown, @RequestHeaders('authorization') auth?: string) {
+    return this.fevex.decideErpReview(id, body, auth);
+  }
+
+  @Post('unfol/erp-reviews/:id/retry-conflicts')
+  retryErpConflicts(@Param('id') id: string, @RequestHeaders('authorization') auth?: string) {
+    return this.fevex.retryErpConflicts(id, auth);
+  }
+
+  @Get('unfol/erp-tools')
+  listErpTools(@RequestHeaders('authorization') auth?: string) {
+    return this.fevex.listErpTools(auth);
+  }
+
+  @Post('unfol/erp-reviews/:id/save-as-tool')
+  saveErpTool(@Param('id') id: string, @Body() body: unknown, @RequestHeaders('authorization') auth?: string) {
+    return this.fevex.saveErpTool(id, body, auth);
+  }
+
+  @Post('unfol/erp-tools/:id/runs')
+  runErpTool(@Param('id') id: string, @Body() body: unknown, @RequestHeaders('authorization') auth?: string) {
+    return this.fevex.runErpTool(id, body, auth);
+  }
+
+  @Get('unfol/test')
+  unfolFixture() {
+    const { calls, salesMonths, spec, erpModelCalls } = this.fevex.unfolFixture();
+    return { calls, salesMonths, spec, erpModelCalls };
+  }
+
+  @Patch('unfol/test')
+  changeUnfolFixture(@Body() body: { lock?: boolean; aprilAmount?: number; generationPaused?: boolean }) {
+    const fixture = this.fevex.unfolFixture();
+    if (typeof body.lock === 'boolean') fixture.locked = body.lock;
+    if (typeof body.generationPaused === 'boolean') fixture.setGenerationPaused(body.generationPaused);
+    if (Number.isFinite(body.aprilAmount)) fixture.aprilAmount = body.aprilAmount!;
+    return { calls: fixture.calls, salesMonths: fixture.salesMonths };
+  }
+
   @All([
     'v1/agents/:name/runs',
     'v1/workflows/:name/runs',
     'v1/runs',
     'v1/runs/:runId',
     'v1/runs/:runId/events',
+    'v1/runs/:runId/artifacts',
+    'v1/artifacts/:artifactId',
     'v1/runs/:runId/resume',
     'v1/runs/:runId/recover',
   ])

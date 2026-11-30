@@ -10,6 +10,10 @@ const DEMO_CONTEXT: ExecutionContext = {
 
 // ponytail: fixed demo tokens; replace with your identity provider.
 const DEMO_TOKENS = new Map<string, ExecutionContext>([
+  ['demo-operator-token', {
+    identity: { actor: { id: 'demo-operator' }, scopes: [] },
+    attributes: { tenantId: 'demo' },
+  }],
   ['alice-token', {
     identity: { actor: { id: 'alice' }, scopes: [] },
     attributes: { tenantId: 'tenant-a' },

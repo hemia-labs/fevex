@@ -99,6 +99,71 @@ No API key is entered in the page; the existing `OPENAI_API_KEY` or
 `DEEPSEEK_API_KEY` in the Nest process is used. Use `examples/slack` when you
 need real Slack signatures, retries, SQLite durability or Docker.
 
+## Unfol sales dashboard
+
+Prepare the dashboard modules from a sibling Unfol checkout using
+`pnpm prepare:fevex ../fevex/examples/nest-api/.fevex/unfol`. Set
+`FEVEX_UNFOL_DIR` to the absolute path of the prepared directory and start
+the Nest API with a configured model provider. Start Next.js and open
+[Dashboard de ventas](http://localhost:3000/?agent=sales-dashboard).
+
+The agent calls `create_view` and Fevex persists the generated JSON as an
+artifact. The chat restores dashboards in their original messages and fetches
+sample sales for the last loaded month. SQLite stores chat metadata and the
+artifact catalog. The file store keeps the JSON, and the demo identity must
+own the run to download it. The sales endpoint and dashboard actions operate
+independently of the model after the initial turn.
+
+Run `pnpm test:e2e:fevex` from the Unfol checkout to exercise both real hosts
+with deterministic model gateways and temporary stores.
+
+## ERP order review in the Fevex Playground
+
+Start the Unfol host and open [Reasignación de pedidos](http://localhost:3000/erp-review)
+from the sales dashboard chat or directly. All three paths use the simulated
+ERP, with a separate batch per execution.
+
+| Playground option | When to use it | What runs |
+| --- | --- | --- |
+| **Agente de Fevex con OpenAI → Revisar con OpenAI** | Enter an instruction or use the prefilled example to try the model-backed workflow. | A Fevex agent reads pending orders through `erp_list_pending` and calls `erp_create_review_view`. The Unfol Generator uses OpenAI to produce and validate the view. After confirmation, a second agent reads the effective assignments through `erp_get_assignments` and summarizes the result. |
+| **Simulación sin modelo → Revisar pedidos pendientes / Probar sin pedidos pendientes** | Exercise the review form or the empty-order case without a model call. | The Generator validates an example spec for a populated batch. An empty batch skips view generation. |
+| **Herramientas guardadas → Ejecutar…** | Publish a confirmed review through **Guardar como herramienta**, then launch it from the menu. Operators in the same demo tenant can use it. | Fevex loads a fresh batch, opens the saved spec, and reads back the ERP result. This path makes zero OpenAI and Generator calls. |
+
+For the OpenAI path, Nest reuses the same `openai` gateway as the Playground.
+It reads `OPENAI_API_KEY`, `OPENAI_MODEL`, and optional `OPENAI_ORG_ID` and
+`OPENAI_PROJECT_ID` from the existing server environment. Credentials stay
+in Nest. When the gateway is absent, the model-backed option is unavailable.
+
+Choose **Filtro de pedidos** and **Regla de reparto** before starting a
+review. **Pedidos atrasados hoy** includes pending orders due before the
+current date in Mexico City. The least-loaded rule counts orders in the
+current mock ERP batch, breaks ties by assignee ID, and accounts for each
+proposal when preparing the next one. The publish form shows the selected
+filter, rule, and view version. Saved tools run that configuration against
+fresh orders. Edits to individual assignments are stored only in their
+review.
+
+For a populated batch, edit the assignee and wait for **Borrador guardado**.
+Reload the review URL to restore the same draft without a model call. The
+Fevex workflow waits for **Confirmar reasignaciones** or **Descartar revisión**.
+Only the host workflow applies changes, using versioned assignments and
+idempotency keys. The response-loss checkbox simulates a committed write whose
+response is lost. Retrying it returns the original result. Discarding leaves
+the ERP unchanged and skips the verification agent.
+
+If a version or assignee eligibility changes, the ERP preserves successful
+assignments and reports the conflict. **Revisar pedidos en conflicto** opens
+only the affected orders with current versions, reuses the saved spec, and
+requires a new approval. The approval endpoint and the ERP check the
+operator's current reassignment permission. A rejection before approval
+leaves the draft pending. Playwright simulates permission and order changes
+in the isolated mock ERP database.
+
+`FEVEX_UNFOL_REVIEWS_DB` stores validated views, drafts and saved tools.
+`FEVEX_UNFOL_ERP_DB` stores the mock ERP state and transaction log. Each
+operator has a private draft. The acceptance test uses the
+`demo-operator-token` identity for a second session in the demo tenant.
+
 ## Multi-tenant authorization
 
 The host authenticates demo bearer tokens and passes the resulting actor to
