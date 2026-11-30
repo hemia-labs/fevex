@@ -2,6 +2,7 @@ node_modules
 dist
 .astro
 .next
+.next-unfol-e2e
 .fevex
 examples/slack/.release/
 *.tsbuildinfo

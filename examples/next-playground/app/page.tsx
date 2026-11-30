@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   Check,
   Circle,
   CircleDashed,
@@ -40,6 +41,8 @@ import remarkMath from 'remark-math';
 import type { AgentEvent, JsonValue, ReasoningEffort, RunRecord } from '@fevex/core';
 import type { ElicitationRequest } from '@fevex/core/runtime';
 import { createFevexHttpClient, FevexHttpError } from '@fevex/core/http/client';
+import { loadDashboardHistory, UnfolDashboard } from '@/components/unfol-dashboard';
+import { readDashboardEvent, salesAgentName, type DashboardReference } from '../../unfol/sales';
 import { ApprovalDecisionCard } from '@/components/approval-decision-card';
 import { BrowserPreview } from '@/components/browser-preview';
 import { Button } from '@/components/ui/button';
@@ -64,6 +67,7 @@ import { readResearchAnswer } from '../../research/answer';
 type Message = {
   role: 'assistant' | 'user';
   content: JsonValue;
+  dashboards?: DashboardReference[];
   tools?: ToolActivity[];
   drafts?: DraftActivity[];
   startedAt?: number;
@@ -239,6 +243,34 @@ export default function Home() {
         setSelectedModelId(nextModels[0]?.id ?? '');
         setSelectedEffort(nextModels[0]?.efforts[0] ?? 'provider-default');
         setSelectedRunnableId(preferred ? runnableId(preferred) : nextRunnables[0] ? runnableId(nextRunnables[0]) : '');
+        const chat = new URLSearchParams(window.location.search).get('chat');
+        if (preferred?.name === salesAgentName && chat) {
+          const turns = await loadDashboardHistory(apiUrl, chat, controller.signal);
+          if (controller.signal.aborted) return;
+          setSessionId(chat);
+          setMessages(turns.flatMap((turn): Message[] => [
+            { role: 'user', content: turn.prompt },
+            { role: 'assistant', content: turn.answer, status: turn.status,
+              runId: turn.runId, sessionId: chat, dashboards: turn.dashboards },
+          ]));
+          const activeTurn = turns.at(-1);
+          if (activeTurn?.status === 'running') {
+            setActiveRunId(activeTurn.runId);
+            setIsRunning(true);
+            void observeRunToTerminal(activeTurn.runId, controller)
+              .catch((error) => {
+                if (controller.signal.aborted) return;
+                appendAssistantError(toErrorMessage(error));
+                completeAssistant('failed');
+              })
+              .finally(() => {
+                if (controller.signal.aborted) return;
+                setActiveRunId(undefined);
+                setIsRunning(false);
+              });
+          }
+          return;
+        }
         setMessages(nextRunnables.length ? [] : [{
           role: 'assistant',
           content: 'No hay agentes ni workflows disponibles.',
@@ -246,8 +278,6 @@ export default function Home() {
       } catch (error) {
         if (controller.signal.aborted) return;
 
-        setRunnables([]);
-        setSelectedRunnableId('');
         setMessages([{
           role: 'assistant',
           content: toErrorMessage(error),
@@ -261,10 +291,37 @@ export default function Home() {
     return () => controller.abort();
   }, []);
 
+  useEffect(() => {
+    if (process.env.NEXT_PUBLIC_UNFOL_TEST !== '1') return;
+    // Exercise the same Fevex stream and card reducer after a real page reload.
+    const controller = new AbortController();
+    const replay = (request: Event) => {
+      const runId = (request as CustomEvent<string>).detail;
+      void (async () => {
+        let artifacts = 0;
+        for await (const event of client.observeRun(runId, { signal: controller.signal })) {
+          if (event.type === 'artifact.created' && readDashboardEvent(event)) {
+            recordAssistantEvent(event);
+            artifacts++;
+          }
+        }
+        window.dispatchEvent(new CustomEvent('unfol:replayed', { detail: artifacts }));
+      })().catch(() => {
+        if (!controller.signal.aborted) window.dispatchEvent(new CustomEvent('unfol:replayed', { detail: -1 }));
+      });
+    };
+    window.addEventListener('unfol:replay', replay);
+    return () => {
+      window.removeEventListener('unfol:replay', replay);
+      controller.abort();
+    };
+  }, []);
+
   async function observeRunToTerminal(runId: string, controller: AbortController, after?: string) {
     let terminal = false;
 
     for await (const agentEvent of client.observeRun(runId, { signal: controller.signal, after })) {
+        if (controller.signal.aborted) return;
         recordAssistantEvent(agentEvent);
 
         if (agentEvent.type === 'model.output.delta' && selectedRunnable?.name !== 'research') {
@@ -400,7 +457,7 @@ export default function Home() {
     event.preventDefault();
 
     const content = input.trim();
-    if (!content || !selectedRunnable || isRunning || pendingElicitationMessage || pendingApprovalMessage || pendingWorkflowEventMessage) return;
+    if (!content || !selectedRunnable || isLoadingRunnables || isRunning || pendingElicitationMessage || pendingApprovalMessage || pendingWorkflowEventMessage) return;
 
     setMessages((current) => [
       ...current,
@@ -431,6 +488,12 @@ export default function Home() {
           ? await client.startWorkflow(selectedRunnable.name, request)
           : await client.startRun(selectedRunnable.name, request);
       setSessionId(run.sessionId);
+      if (selectedRunnable.name === salesAgentName) {
+        const url = new URL(window.location.href);
+        url.searchParams.set('agent', salesAgentName);
+        url.searchParams.set('chat', run.sessionId);
+        window.history.replaceState(null, '', url);
+      }
       setActiveRunId(run.id);
       setAssistantRun(run);
       await observeRunToTerminal(run.id, controller);
@@ -731,6 +794,18 @@ export default function Home() {
   }
 
   function recordAssistantEvent(event: AgentEvent) {
+    const dashboard = event.type === 'artifact.created' ? readDashboardEvent(event) : undefined;
+    if (dashboard) {
+      setMessages((current) => {
+        const index = current.findIndex((message) => message.role === 'assistant' && message.runId === dashboard.runId);
+        const target = current[index];
+        if (!target || target.dashboards?.some(({ toolCallId }) => toolCallId === dashboard.toolCallId)) return current;
+        const next = [...current];
+        next[index] = { ...target, dashboards: [...(target.dashboards ?? []), dashboard], events: [...(target.events ?? []), event] };
+        return next;
+      });
+      return;
+    }
     setMessages((current) => {
       const next = [...current];
       const last = next[next.length - 1];
@@ -860,6 +935,11 @@ export default function Home() {
   }
 
   function resetConversation() {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('chat')) {
+      url.searchParams.delete('chat');
+      window.history.replaceState(null, '', url);
+    }
     setMessages([]);
     setSessionId(undefined);
     setInput('');
@@ -953,7 +1033,7 @@ export default function Home() {
                 <button
                   aria-pressed={id === selectedRunnableId}
                   className={`agent-option ${id === selectedRunnableId ? 'active' : ''}`}
-                  disabled={isRunning}
+                  disabled={isLoadingRunnables || isRunning}
                   key={id}
                   onClick={() => {
                     setSelectedRunnableId(id);
@@ -988,6 +1068,9 @@ export default function Home() {
             </div>
           </div>
           <div className="toolbar">
+            <a className="icon-button" href="/erp-review" aria-label="Abrir simulación del ERP" title="Simulación del ERP">
+              <ClipboardList size={16} />
+            </a>
             <a
               aria-label="Abrir simulador de Slack"
               className="icon-button"
@@ -1061,6 +1144,9 @@ export default function Home() {
                       <RunActivityPanel debug={debug} message={message} now={now} />
                     )}
                     <MessageContent content={message.content} />
+                    {message.sessionId && message.dashboards?.map((card) => (
+                      <UnfolDashboard key={`${card.runId}:${card.toolCallId}`} apiUrl={apiUrl} sessionId={message.sessionId!} card={card} />
+                    ))}
                     {message.role === 'assistant' && message.elicitation && !message.elicitationResolved && message.status === 'paused' && (
                       <ApprovalCard
                         disabled={isRunning}
@@ -1114,7 +1200,7 @@ export default function Home() {
                 id="prompt"
                 ref={promptRef}
                 maxLength={4000}
-                disabled={isRunning || Boolean(pendingElicitationMessage) || Boolean(pendingApprovalMessage) || Boolean(pendingWorkflowEventMessage)}
+                disabled={isLoadingRunnables || isRunning || Boolean(pendingElicitationMessage) || Boolean(pendingApprovalMessage) || Boolean(pendingWorkflowEventMessage)}
                 onChange={(event) => setInput(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -1134,7 +1220,7 @@ export default function Home() {
                         <Button
                           aria-label="Seleccionar modelo y esfuerzo"
                           className="composer-menu-trigger"
-                          disabled={isRunning || models.length === 0}
+                          disabled={isLoadingRunnables || isRunning || models.length === 0}
                           size="sm"
                           type="button"
                           variant="outline"

@@ -9,7 +9,7 @@ async function bootstrap() {
     exposedHeaders: [FEVEX_HTTP_PROTOCOL_VERSION_HEADER],
     allowedHeaders: ['authorization', 'content-type', 'last-event-id'],
   });
-  await app.listen(3001);
+  await app.listen(process.env.FEVEX_PORT ? Number(process.env.FEVEX_PORT) : 3001);
 }
 
 void bootstrap();
