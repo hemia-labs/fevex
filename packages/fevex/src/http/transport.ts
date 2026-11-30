@@ -88,9 +88,9 @@ export function createFevexHttpHandler(options: FevexHttpHandlerOptions): FevexH
   return async (request, handlerContext = {}) => {
     const url = new URL(request.url);
     const path = url.pathname;
-    const commitStart = async (run: RunRecord) => {
+    const commitStart = async (run: RunRecord, input: JsonValue) => {
       try {
-        await options.onRunStarted?.(run, handlerContext.context);
+        await options.onRunStarted?.(run, handlerContext.context, input);
       } catch (error) {
         await options.fevex.cancelRun(run.id).catch(() => {});
         throw error;
@@ -122,7 +122,7 @@ export function createFevexHttpHandler(options: FevexHttpHandlerOptions): FevexH
           ...(sessionId ? { sessionId } : {}),
           ...(handlerContext.context ? { context: handlerContext.context } : {}),
         });
-        await commitStart(run);
+        await commitStart(run, body.input as JsonValue);
         return json(run, 202);
       }
 
@@ -150,7 +150,7 @@ export function createFevexHttpHandler(options: FevexHttpHandlerOptions): FevexH
           ...(sessionId ? { sessionId } : {}),
           ...(handlerContext.context ? { context: handlerContext.context } : {}),
         });
-        await commitStart(run);
+        await commitStart(run, body.input as JsonValue);
         return json(run, 202);
       }
       const startTeam = path.match(/^\/v1\/teams\/([^/]+)\/runs$/);
@@ -177,7 +177,7 @@ export function createFevexHttpHandler(options: FevexHttpHandlerOptions): FevexH
           ...(sessionId ? { sessionId } : {}),
           ...(handlerContext.context ? { context: handlerContext.context } : {}),
         });
-        await commitStart(run);
+        await commitStart(run, body.input as JsonValue);
         return json(run, 202);
       }
 

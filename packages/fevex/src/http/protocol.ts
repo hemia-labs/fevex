@@ -111,7 +111,7 @@ export interface FevexHttpHandlerOptions {
    */
   authorizeArtifact?: (access: FevexArtifactAccess) => boolean | Promise<boolean>;
   /**
-   * Called after a run starts so the host can persist run and session ownership.
+   * Called with the submitted input after a run starts so the host can persist ownership or history.
    * If it throws, the handler cancels the new run and returns 500. A process
    * crash between start and this callback leaves the run unowned; hosts must
    * treat unowned runs as inaccessible. Runs created outside the HTTP handler
@@ -120,6 +120,7 @@ export interface FevexHttpHandlerOptions {
   onRunStarted?: (
     run: RunRecord,
     context?: ExecutionContext,
+    input?: JsonValue,
   ) => void | Promise<void>;
   onError?: (error: unknown, problem: FevexProblemDetails) => void;
 }
