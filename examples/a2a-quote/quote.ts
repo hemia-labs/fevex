@@ -14,3 +14,4 @@ export const issuer = 'https://issuer.example.test';
 export const buyerAudience = 'urn:fevex:quote-buyer';
 export const supplierAudience = 'urn:a2a:quote-supplier';
 export const tenantClaim = 'https://fevex.dev/tenant';
+export const idempotentSendExtension = 'urn:fevex:a2a:quote-idempotency:v1';

@@ -147,6 +147,15 @@ jobs:
       - run: bun run demo:connections
       - run: bun run --cwd examples/a2a-quote typecheck
       - run: bun run demo:a2a-quote
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.14'
+      - name: Test A2A lost acknowledgement across stacks
+        run: |
+          python -m venv "$RUNNER_TEMP/fevex-a2a-python"
+          FEVEX_A2A_PYTHON="$RUNNER_TEMP/fevex-a2a-python/bin/python"
+          "$FEVEX_A2A_PYTHON" -m pip install -r examples/a2a-quote/python/requirements.txt
+          FEVEX_A2A_PYTHON="$FEVEX_A2A_PYTHON" bun run demo:a2a-interop
       - run: bun x tsc -p examples/research/tsconfig.json
       - run: bun run demo:research
       - run: bun run eval:research

@@ -1,12 +1,12 @@
 import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
-import { A2A_PROTOCOL_VERSION, A2A_VERSION_HEADER } from '@a2a-js/sdk';
+import { A2A_PROTOCOL_VERSION, A2A_VERSION_HEADER, HTTP_EXTENSION_HEADER } from '@a2a-js/sdk';
 import { createFevex, defineAgent, defineTool, type AgentIdentity, type JsonObject } from '@fevex/core';
 import { verifyBearerToken, type TokenVerifier } from '@fevex/core/identity/oauth';
 import type { ModelGateway } from '@fevex/core/models';
 import { createSQLiteRunStore } from '@fevex/sqlite';
 import { z } from 'zod';
-import { quoteSchema, requestQuoteSchema, type QuoteRequest } from './quote';
+import { idempotentSendExtension, quoteSchema, requestQuoteSchema, type QuoteRequest } from './quote';
 
 const requestCallId = 'request-quote';
 const waitCallId = 'wait-for-quote';
@@ -27,6 +27,7 @@ type Operation = QuoteRequest & {
   taskId: string | null;
   contextId: string | null;
 };
+class MissingAcknowledgement extends Error {}
 
 // A stateless fixture makes the reconnect independent of any in-memory model transcript.
 const model: ModelGateway = {
@@ -57,9 +58,14 @@ interface BuyerOptions {
   endpoint: URL;
   verifier: TokenVerifier;
   supplierToken(identity: AgentIdentity): string;
+  fetchSupplier?: (endpoint: URL, init: RequestInit) => Promise<Response>;
+  /** Enable only for a trusted supplier whose SendMessage deduplicates by message ID. */
+  replayUnacknowledged?: boolean;
 }
 
-export function openBuyer({ directory, endpoint, verifier, supplierToken }: BuyerOptions) {
+export function openBuyer({
+  directory, endpoint, verifier, supplierToken, fetchSupplier = fetch, replayUnacknowledged = false,
+}: BuyerOptions) {
   const runStore = createSQLiteRunStore({ filename: join(directory, 'runs.sqlite') });
   const operations = new Database(join(directory, 'operations.sqlite'), { strict: true });
   operations.run(`CREATE TABLE IF NOT EXISTS quote_operations (
@@ -71,24 +77,58 @@ export function openBuyer({ directory, endpoint, verifier, supplierToken }: Buye
 
   async function rpc(identity: AgentIdentity, method: 'SendMessage' | 'GetTask', params: object, signal?: AbortSignal) {
     const id = crypto.randomUUID();
-    const timeout = AbortSignal.timeout(5_000);
-    const response = await fetch(endpoint, {
+    const requestSignal = AbortSignal.timeout(5_000);
+    const init: RequestInit = {
       method: 'POST',
       redirect: 'error',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${supplierToken(identity)}`,
         [A2A_VERSION_HEADER]: A2A_PROTOCOL_VERSION,
+        ...(method === 'SendMessage' && replayUnacknowledged
+          ? { [HTTP_EXTENSION_HEADER]: idempotentSendExtension } : {}),
       },
       body: JSON.stringify({ jsonrpc: '2.0', id, method, params: { ...params, tenant: identity.tenant } }),
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    });
-    if (!response.ok) throw new Error(`Supplier ${method} returned HTTP ${response.status}`);
+      signal: signal ? AbortSignal.any([signal, requestSignal]) : requestSignal,
+    };
+    function lostResponse(cause: unknown): never {
+      if (method === 'SendMessage' && !signal?.aborted) {
+        throw new MissingAcknowledgement('Supplier acknowledgement was unavailable', { cause });
+      }
+      throw cause;
+    }
+    const response = await fetchSupplier(endpoint, init).catch(lostResponse);
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`Supplier ${method} returned HTTP ${response.status}`);
+    }
+    const body: unknown = await response.json().catch(lostResponse);
     const envelope = z.object({
-      jsonrpc: z.literal('2.0'), id: z.literal(id), result: z.unknown(), error: z.unknown().optional(),
-    }).parse(await response.json());
+      jsonrpc: z.literal('2.0'), id: z.literal(id), result: z.unknown().optional(), error: z.unknown().optional(),
+    }).parse(body);
     if (envelope.error !== undefined) throw new Error(`Supplier rejected ${method}`);
+    if (envelope.result === undefined) throw new Error(`Supplier ${method} response is missing a result`);
+    if (method === 'SendMessage' && replayUnacknowledged
+      && response.headers.get(HTTP_EXTENSION_HEADER) !== idempotentSendExtension) {
+      throw new Error('Supplier did not acknowledge the configured idempotency extension');
+    }
     return envelope.result;
+  }
+
+  async function submit(identity: AgentIdentity, operation: QuoteRequest & { operationId: string }, signal?: AbortSignal) {
+    const { operationId, sku, quantity } = operation;
+    const response = await rpc(identity, 'SendMessage', {
+      message: { messageId: operationId, role: 'ROLE_USER', parts: [{ data: { sku, quantity } }] },
+      configuration: { returnImmediately: true },
+    }, signal);
+    const { task } = z.object({ task: taskSchema }).parse(response);
+    const saved = operations.run(
+      `UPDATE quote_operations SET taskId = ?, contextId = ? WHERE operationId = ?
+       AND (taskId IS NULL OR (taskId = ? AND contextId = ?))`,
+      [task.id, task.contextId, operationId, task.id, task.contextId],
+    );
+    if (saved.changes !== 1) throw new Error('The supplier acknowledgement conflicts with the saved task');
+    return { taskId: task.id, contextId: task.contextId };
   }
 
   const app = createFevex({
@@ -114,14 +154,12 @@ export function openBuyer({ directory, endpoint, verifier, supplierToken }: Buye
           [context.runId, context.toolCallId, context.idempotencyKey, identity.actor.id,
             identity.tenant, endpoint.href, input.sku, input.quantity],
         );
-        const response = await rpc(identity, 'SendMessage', {
-          message: { messageId: context.idempotencyKey, role: 'ROLE_USER', parts: [{ data: input }] },
-          configuration: { returnImmediately: true },
-        }, context.signal);
-        const { task } = z.object({ task: taskSchema }).parse(response);
-        operations.run('UPDATE quote_operations SET taskId = ?, contextId = ? WHERE operationId = ?',
-          [task.id, task.contextId, context.idempotencyKey]);
-        return { taskId: task.id, contextId: task.contextId };
+        try {
+          return await submit(identity, { ...input, operationId: context.idempotencyKey }, context.signal);
+        } catch (error) {
+          if (!(error instanceof MissingAcknowledgement)) throw error;
+          return { operationId: context.idempotencyKey, state: 'awaiting-acknowledgement' };
+        }
       },
     })],
   });
@@ -143,15 +181,21 @@ export function openBuyer({ directory, endpoint, verifier, supplierToken }: Buye
         || !identity.scopes.includes('quote:resume')) {
         throw new Error('Quote resume is not authorized');
       }
-      if (!operation.taskId || !operation.contextId || operation.endpoint !== endpoint.href) {
+      if (operation.endpoint !== endpoint.href) {
         throw new Error('The supplier task reference requires reconciliation');
       }
       const run = await app.getRun(runId);
       if (run?.status !== 'paused' || run.pause?.type !== 'elicitation' || run.pause.request.toolCallId !== waitCallId) {
         throw new Error('Quote run is not awaiting a supplier result');
       }
-      const task = taskSchema.parse(await rpc(identity, 'GetTask', { id: operation.taskId }));
-      if (task.id !== operation.taskId || task.contextId !== operation.contextId) {
+      let { taskId, contextId } = operation;
+      if (!taskId || !contextId) {
+        if (!replayUnacknowledged) throw new Error('The supplier task reference requires reconciliation');
+        if (!identity.scopes.includes('quote:request')) throw new Error('Quote replay is not authorized');
+        ({ taskId, contextId } = await submit(identity, operation));
+      }
+      const task = taskSchema.parse(await rpc(identity, 'GetTask', { id: taskId }));
+      if (task.id !== taskId || task.contextId !== contextId) {
         throw new Error('The supplier returned a different task or context');
       }
       if (task.status.state === 'TASK_STATE_SUBMITTED' || task.status.state === 'TASK_STATE_WORKING') return 'pending';
