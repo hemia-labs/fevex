@@ -1,5 +1,12 @@
 # @fevex/sqlite
 
+## 0.1.0-alpha.18
+
+### Patch Changes
+
+- Updated dependencies [0078249]
+  - @fevex/core@0.1.0-alpha.19
+
 ## 0.1.0-alpha.17
 
 ### Patch Changes
