@@ -112,6 +112,7 @@ function ReviewForm({ review, onDecided }: { review: ErpReview; onDecided: (resu
   useEffect(() => {
     const container = target.current;
     if (!container) return;
+    setDeciding(false);
     const controller = new AbortController();
     let view: { unmount(): void } | undefined;
     let revision = review.revision;
