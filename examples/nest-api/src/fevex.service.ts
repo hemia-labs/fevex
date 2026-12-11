@@ -120,8 +120,9 @@ export class FevexService {
     const createView = this.unfolDirectory
       ? createViewTool(this.unfolDirectory, fixture?.generator() ?? configured.models.default, fixture)
       : undefined;
-    const composeView = this.unfolDirectory
-      ? composeDataViewTool(this.unfolDirectory, fixture?.collectionGenerator() ?? configured.models.default)
+    const composeView = this.unfolDirectory && artifactCatalog
+      ? composeDataViewTool(this.unfolDirectory, fixture?.collectionGenerator() ?? configured.models.default, artifactCatalog,
+        async runId => (await this.fevex.getRun(runId))?.sessionId)
       : undefined;
     if (createView) {
       this.unfol = new UnfolChat(process.env.FEVEX_UNFOL_CHAT_DB ?? '.fevex/unfol-chat.sqlite', this.authorization, fixture);

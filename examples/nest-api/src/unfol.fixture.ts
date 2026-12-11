@@ -48,8 +48,11 @@ export class UnfolFixture {
         const dataView = tools?.some(({ name }) => name === composeViewToolName);
         if (dataView) fixture.dataViewModelCalls++;
         else fixture.record('agentModel');
-        if (messages.some((message) => message.role === 'tool')) {
-          const output = dataView ? 'Tu vista está lista.' : 'Tu dashboard de ventas está listo.';
+        const last = messages.at(-1);
+        if (last?.role === 'tool' || (!dataView && messages.some((message) => message.role === 'tool'))) {
+          const result = dataView && last?.role === 'tool' ? JSON.parse(last.content) : undefined;
+          const output = result ? (result.ok ? (result.revised ? 'Actualicé tu vista.' : 'Tu vista está lista.') : result.message)
+            : 'Tu dashboard de ventas está listo.';
           yield { type: 'output.delta', delta: output };
           yield { type: 'completed', result: { output } };
           return;
@@ -69,6 +72,30 @@ export class UnfolFixture {
         fixture.dataViewModelCalls++;
         const source = JSON.parse(messages.at(-1)?.content ?? '{}').prompt ?? '';
         const prompt = source.split('User request: ').at(-1);
+        const revision = source.match(/^Current revision: (\d+)$/m)?.[1];
+        if (revision !== undefined) {
+          if (prompt.includes('vista independiente')) {
+            yield { type: 'completed', result: { output: { newView: true } } };
+            return;
+          }
+          const current = JSON.parse(source.split('\n').find((line: string) => line.startsWith('Current view: ')).slice('Current view: '.length));
+          const invalid = prompt.includes('Suma los nombres');
+          const baseRevision = Number(revision);
+          const output = {
+            baseRevision,
+            queries: current.queries.map((query: Record<string, unknown>) => ({
+              ...query,
+              groupBy: [{ field: baseRevision === 0 ? 'month' : 'product', as: 'label' }],
+              ...(invalid && { measures: [{ op: 'sum', field: 'product', as: 'value' }] }),
+            })),
+            operations: [{
+              op: 'replace', id: current.root.id,
+              node: { ...current.root, props: { title: baseRevision === 0 ? 'Ventas por mes' : 'Ventas por producto' } },
+            }],
+          };
+          yield { type: 'completed', result: { output } };
+          return;
+        }
         const inventory = prompt.includes('almacén');
         const tickets = prompt.includes('tickets');
         const collection = inventory ? 'inventory' : tickets ? 'tickets' : 'sales';
