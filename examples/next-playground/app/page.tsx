@@ -86,6 +86,27 @@ type Message = {
   status?: 'running' | 'paused' | 'completed' | 'failed' | 'cancelled';
 };
 
+// Move only the artifact pointer of a revised view. Its original card and DOM identity stay in the chat.
+function attachDashboard(messages: Message[], card: DashboardReference, event?: AgentEvent): Message[] {
+  const source = messages.findIndex(message => message.role === 'assistant' && message.runId === card.runId);
+  if (source === -1) return messages;
+  const owner = card.viewId
+    ? messages.findIndex(message => message.dashboards?.some(existing => existing.viewId === card.viewId))
+    : -1;
+  const index = owner === -1 ? source : owner;
+  const cards = messages[index]!.dashboards ?? [];
+  const existing = cards.findIndex(item => card.viewId ? card.viewId === item.viewId : card.toolCallId === item.toolCallId);
+  if (existing >= 0 && (card.revision ?? 0) <= (cards[existing]!.revision ?? 0)) return messages;
+  const dashboards = [...cards];
+  if (existing === -1) dashboards.push(card);
+  else dashboards[existing] = { ...cards[existing]!, artifactId: card.artifactId, revision: card.revision };
+  const next = [...messages];
+  next[index] = { ...next[index]!, dashboards };
+  if (event) next[source] = { ...next[source]!, events: [...(next[source]!.events ?? []), event] };
+  return next;
+}
+
+
 type ApprovalRequestSummary = {
   approvalId: string;
   toolCallId: string;
@@ -249,11 +270,14 @@ export default function Home() {
           const turns = await loadDashboardHistory(apiUrl, chat, controller.signal);
           if (controller.signal.aborted) return;
           setSessionId(chat);
-          setMessages(turns.flatMap((turn): Message[] => [
+          let restored = turns.flatMap((turn): Message[] => [
             { role: 'user', content: turn.prompt },
-            { role: 'assistant', content: turn.answer, status: turn.status,
-              runId: turn.runId, sessionId: chat, dashboards: turn.dashboards },
-          ]));
+            { role: 'assistant', content: turn.answer, status: turn.status, runId: turn.runId, sessionId: chat },
+          ]);
+          for (const turn of turns) {
+            for (const card of turn.dashboards) restored = attachDashboard(restored, card);
+          }
+          setMessages(restored);
           const activeTurn = turns.at(-1);
           if (activeTurn?.status === 'running') {
             setActiveRunId(activeTurn.runId);
@@ -797,14 +821,7 @@ export default function Home() {
   function recordAssistantEvent(event: AgentEvent) {
     const dashboard = event.type === 'artifact.created' ? readDashboardEvent(event) : undefined;
     if (dashboard) {
-      setMessages((current) => {
-        const index = current.findIndex((message) => message.role === 'assistant' && message.runId === dashboard.runId);
-        const target = current[index];
-        if (!target || target.dashboards?.some(({ toolCallId }) => toolCallId === dashboard.toolCallId)) return current;
-        const next = [...current];
-        next[index] = { ...target, dashboards: [...(target.dashboards ?? []), dashboard], events: [...(target.events ?? []), event] };
-        return next;
-      });
+      setMessages(current => attachDashboard(current, dashboard, event));
       return;
     }
     setMessages((current) => {

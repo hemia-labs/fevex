@@ -137,9 +137,14 @@ Type your own request or start with an example. The demo has three collections:
 
 The Fevex agent saves each response as a view artifact. Nest checks session
 ownership and validates the query against the catalog before calculating from
-the sample rows. Changing a filter runs the query again through Nest. Use
-**Limpiar conversación** or open **Crear vistas** in a fresh tab to start
-another chat. A saved chat URL reopens its artifacts.
+the sample rows. Changing a filter runs the query again through Nest.
+
+After creating a view, ask for a change in the same chat. For example, select a
+branch in the sales ranking and send «ahora por mes». The model proposes a
+revision to the active view. Unfol validates it and updates the same card, with
+its live branch selection. Nest calculates the new groups from the sample data.
+A saved chat URL reopens the latest revision. Ask for «una vista independiente»
+to add another view, or use **Limpiar conversación** to start a new chat.
 
 ## ERP order review in the Fevex Playground
 

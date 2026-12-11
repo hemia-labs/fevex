@@ -28,7 +28,7 @@ export const unfolAgentCatalog = {
 };
 
 export const createViewResult = z.union([
-  z.object({ ok: z.literal(true), artifactId: z.string() }),
+  z.object({ ok: z.literal(true), artifactId: z.string(), revised: z.literal(true).optional() }),
   z.object({ ok: z.literal(false), code: z.enum([
     'MISSING_CAPABILITY', 'INVALID_SPEC', 'MODEL_ERROR', 'ARTIFACT_WRITE_ERROR',
   ]), message: z.string() }),

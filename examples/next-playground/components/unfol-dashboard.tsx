@@ -249,9 +249,11 @@ function SalesDashboard({ apiUrl, sessionId, card }: DashboardProps) {
   );
 }
 
+type MountedDataView = { updateSpec(spec: unknown): void; unmount(): void };
+
 type DataRuntime = {
   createUnfol(registry: { catalog: object; components: object; queries: unknown }): {
-    mount(target: Element, spec: unknown): { unmount(): void };
+    mount(target: Element, spec: unknown): MountedDataView;
   };
   createStarterCatalog(host: { collections: typeof dataCollections }): object;
   createStarterComponents(): object;
@@ -263,10 +265,18 @@ type DataRuntime = {
 
 function DataView({ apiUrl, sessionId, card }: DashboardProps) {
   const target = useRef<HTMLDivElement>(null);
+  const mounted = useRef<MountedDataView | undefined>(undefined);
+  const statuses = useRef(new Map<string, string>());
   const [attempt, setAttempt] = useState(0);
   const [loading, setLoading] = useState(true);
   const [mountError, setMountError] = useState('');
   const [queryStatus, setQueryStatus] = useState({ pending: false, error: '' });
+
+  useEffect(() => () => {
+    mounted.current?.unmount();
+    mounted.current = undefined;
+    statuses.current.clear();
+  }, [apiUrl, sessionId]);
 
   useEffect(() => {
     const container = target.current;
@@ -277,20 +287,16 @@ function DataView({ apiUrl, sessionId, card }: DashboardProps) {
       baseUrl: apiUrl,
       fetch: (input, init) => fetch(input, { ...init, signal: lifetime.signal, cache: 'no-store' }),
     });
-    const statuses = new Map<string, string>();
-    let mounted: { unmount(): void } | undefined;
 
     function status(name: string, value: string) {
-      if (lifetime.signal.aborted) return;
-      statuses.set(name, value);
-      const values = [...statuses.values()];
+      statuses.current.set(name, value);
+      const values = [...statuses.current.values()];
       setQueryStatus({ pending: values.includes('loading'), error: values.find(state => state !== 'loading' && state !== '') ?? '' });
     }
 
     async function load(container: HTMLElement) {
       setLoading(true);
       setMountError('');
-      setQueryStatus({ pending: false, error: '' });
       try {
         const mountUrl = `${apiUrl}/unfol/runtime.mjs`;
         const [runtime, spec] = await Promise.all([
@@ -298,6 +304,12 @@ function DataView({ apiUrl, sessionId, card }: DashboardProps) {
           client.getArtifact(card.artifactId).then(response => response.json()),
         ]);
         if (lifetime.signal.aborted) return;
+        statuses.current.clear();
+        setQueryStatus({ pending: false, error: '' });
+        if (mounted.current) {
+          mounted.current.updateSpec(spec);
+          return;
+        }
         const catalog = runtime.createStarterCatalog({ collections: dataCollections });
         const queries = runtime.createQueryHost({}, async (query, { signal }) => {
           status(query.name, 'loading');
@@ -319,23 +331,20 @@ function DataView({ apiUrl, sessionId, card }: DashboardProps) {
             throw error;
           }
         });
-        mounted = runtime.createUnfol({ catalog, components: runtime.createStarterComponents(), queries }).mount(container, spec);
+        mounted.current = runtime.createUnfol({ catalog, components: runtime.createStarterComponents(), queries }).mount(container, spec);
       } catch {
-        if (!lifetime.signal.aborted) setMountError('No se pudo abrir la vista.');
+        if (!lifetime.signal.aborted) setMountError(mounted.current ? 'No se pudo aplicar la revisión.' : 'No se pudo abrir la vista.');
       } finally {
         if (!lifetime.signal.aborted) setLoading(false);
       }
     }
 
     queueMicrotask(() => { if (!lifetime.signal.aborted) void load(container); });
-    return () => {
-      lifetime.abort();
-      mounted?.unmount();
-    };
+    return () => lifetime.abort();
   }, [apiUrl, sessionId, card.artifactId, attempt]);
 
   return (
-    <section aria-label="Vista de datos" className="unfol-dashboard unfol-data-view" data-artifact-id={card.artifactId}>
+    <section aria-label="Vista de datos" className="unfol-dashboard unfol-data-view" data-artifact-id={card.artifactId} data-revision={card.revision}>
       <div ref={target} />
       {loading || queryStatus.pending ? <p role="status">Cargando vista…</p> : null}
       {mountError || queryStatus.error ? (
