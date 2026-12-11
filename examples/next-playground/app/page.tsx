@@ -42,6 +42,7 @@ import type { AgentEvent, JsonValue, ReasoningEffort, RunRecord } from '@fevex/c
 import type { ElicitationRequest } from '@fevex/core/runtime';
 import { createFevexHttpClient, FevexHttpError } from '@fevex/core/http/client';
 import { loadDashboardHistory, UnfolDashboard } from '@/components/unfol-dashboard';
+import { dataViewsAgentName } from '../../unfol/data-views';
 import { readDashboardEvent, salesAgentName, type DashboardReference } from '../../unfol/sales';
 import { ApprovalDecisionCard } from '@/components/approval-decision-card';
 import { BrowserPreview } from '@/components/browser-preview';
@@ -244,7 +245,7 @@ export default function Home() {
         setSelectedEffort(nextModels[0]?.efforts[0] ?? 'provider-default');
         setSelectedRunnableId(preferred ? runnableId(preferred) : nextRunnables[0] ? runnableId(nextRunnables[0]) : '');
         const chat = new URLSearchParams(window.location.search).get('chat');
-        if (preferred?.name === salesAgentName && chat) {
+        if (preferred && [salesAgentName, dataViewsAgentName].includes(preferred.name) && chat) {
           const turns = await loadDashboardHistory(apiUrl, chat, controller.signal);
           if (controller.signal.aborted) return;
           setSessionId(chat);
@@ -488,9 +489,9 @@ export default function Home() {
           ? await client.startWorkflow(selectedRunnable.name, request)
           : await client.startRun(selectedRunnable.name, request);
       setSessionId(run.sessionId);
-      if (selectedRunnable.name === salesAgentName) {
+      if ([salesAgentName, dataViewsAgentName].includes(selectedRunnable.name)) {
         const url = new URL(window.location.href);
-        url.searchParams.set('agent', salesAgentName);
+        url.searchParams.set('agent', selectedRunnable.name);
         url.searchParams.set('chat', run.sessionId);
         window.history.replaceState(null, '', url);
       }

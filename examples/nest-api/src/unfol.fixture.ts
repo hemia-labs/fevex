@@ -1,5 +1,6 @@
 import type { ModelGateway, ToolCall } from '@fevex/core';
 import { erpCreateReviewTool, erpGetAssignmentsTool, erpListPendingTool, simulatedReviewSpec } from '../../unfol/erp-review';
+import { composeViewToolName } from '../../unfol/data-views';
 import { requiredSalesNodes } from '../../unfol/sales';
 
 type Call = 'createView' | 'generate' | 'agentModel' | 'generatorModel';
@@ -20,6 +21,7 @@ export class UnfolFixture {
     },
   };
   erpModelCalls = 0;
+  dataViewModelCalls = 0;
   aprilAmount = 250;
   locked = false;
   private generationGate?: { promise: Promise<void>; release: () => void };
@@ -42,18 +44,65 @@ export class UnfolFixture {
   agent(): ModelGateway {
     const fixture = this;
     return {
-      async *stream({ messages }) {
-        fixture.record('agentModel');
+      async *stream({ messages, tools }) {
+        const dataView = tools?.some(({ name }) => name === composeViewToolName);
+        if (dataView) fixture.dataViewModelCalls++;
+        else fixture.record('agentModel');
         if (messages.some((message) => message.role === 'tool')) {
-          const output = 'Tu dashboard de ventas está listo.';
+          const output = dataView ? 'Tu vista está lista.' : 'Tu dashboard de ventas está listo.';
           yield { type: 'output.delta', delta: output };
           yield { type: 'completed', result: { output } };
           return;
         }
         yield { type: 'completed', result: { toolCalls: [{
-          id: 'sales-view-call', name: 'create_view',
+          id: 'sales-view-call', name: dataView ? composeViewToolName : 'create_view',
           input: { prompt: [...messages].reverse().find((message) => message.role === 'user')?.content ?? '' },
         }] } };
+      },
+    };
+  }
+
+  collectionGenerator(): ModelGateway {
+    const fixture = this;
+    return {
+      async *stream({ messages }) {
+        fixture.dataViewModelCalls++;
+        const source = JSON.parse(messages.at(-1)?.content ?? '{}').prompt ?? '';
+        const prompt = source.split('User request: ').at(-1);
+        const inventory = prompt.includes('almacén');
+        const tickets = prompt.includes('tickets');
+        const collection = inventory ? 'inventory' : tickets ? 'tickets' : 'sales';
+        const field = inventory ? 'warehouse' : tickets ? 'team' : 'branch';
+        const options = inventory ? ['Central', 'Poniente'] : tickets ? ['Soporte', 'Operaciones'] : ['Norte', 'Centro'];
+        const filterLabel = inventory ? 'Almacén' : tickets ? 'Equipo' : 'Sucursal';
+        const title = inventory ? 'Existencias por categoría' : tickets ? 'Tickets abiertos por prioridad' : 'Productos con más ventas';
+        const visual = {
+          id: 'chart', type: 'BarChart', props: { label: title, unit: inventory ? 'piezas' : tickets ? 'tickets' : 'MXN' },
+          bind: { rows: 'data.summary' },
+        };
+        const table = {
+          id: 'table', type: 'Table', props: { label: title, columns: ['label', 'value'] }, bind: { rows: 'data.summary' },
+        };
+        const output = {
+          schemaVersion: '1.2', id: 'sample-view', state: { selected: options[0] },
+          queries: [{
+            name: 'summary', collection,
+            filters: [{ field, op: 'eq', value: { from: 'state.selected' } },
+              ...(tickets ? [{ field: 'status', op: 'eq', value: 'Abierto' }] : [])],
+            groupBy: [{ field: inventory ? 'category' : tickets ? 'priority' : 'product', as: 'label' }],
+            measures: [tickets ? { op: 'count', as: 'value' } : { op: 'sum', field: inventory ? 'onHand' : 'amount', as: 'value' }],
+            orderBy: [{ field: 'value', direction: 'desc' }],
+            ...(collection === 'sales' && { limit: 5 }),
+          }],
+          root: {
+            id: 'root', type: 'Section', props: { title }, children: [
+              { id: 'filter', type: 'Filter', props: { label: filterLabel, options }, bind: { value: 'state.selected' } },
+              ...(!inventory ? [visual] : []),
+              ...(!tickets ? [table] : []),
+            ],
+          },
+        };
+        yield { type: 'completed', result: { output } };
       },
     };
   }

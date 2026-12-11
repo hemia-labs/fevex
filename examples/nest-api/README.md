@@ -117,6 +117,30 @@ independently of the model after the initial turn.
 Run `pnpm test:e2e:fevex` from the Unfol checkout to exercise both real hosts
 with deterministic model gateways and temporary stores.
 
+## Create data views with Unfol
+
+Prepare the same Unfol modules from an Unfol checkout with declarative queries
+and set `FEVEX_UNFOL_DIR` to the output path. In a local demo with Codex CLI,
+sign in with `codex login` and run the Nest API with
+`FEVEX_PROVIDER=codex FEVEX_DEMO_AUTH=1 bun run dev:nest`.
+The local Codex provider listens on loopback and serves the **Crear vistas**
+agent. OpenAI and DeepSeek providers can also compose the data views.
+
+Run `bun run dev:next` and open [Crear vistas](http://localhost:3000/?agent=data-views).
+Type your own request or start with an example. The demo has three collections:
+
+| Collection | Try asking for |
+| --- | --- |
+| Sales | Five top products in Norte, with a chart, a table and a branch selector |
+| Inventory | Reserved pieces by category, with a warehouse selector |
+| Tickets | Open ticket counts by priority, with a team selector |
+
+The Fevex agent saves each response as a view artifact. Nest checks session
+ownership and validates the query against the catalog before calculating from
+the sample rows. Changing a filter runs the query again through Nest. Use
+**Limpiar conversación** or open **Crear vistas** in a fresh tab to start
+another chat. A saved chat URL reopens its artifacts.
+
 ## ERP order review in the Fevex Playground
 
 Start the Unfol host and open [Reasignación de pedidos](http://localhost:3000/erp-review)

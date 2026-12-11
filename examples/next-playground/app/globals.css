@@ -1737,3 +1737,67 @@ textarea:focus-visible {
 .erp-tool-save dd {
   margin: 0;
 }
+
+.unfol-data-view {
+  min-width: 0;
+}
+
+.unfol-data-view .unfol-field {
+  width: fit-content;
+  max-width: 100%;
+}
+
+.unfol-data-view select {
+  min-height: 2.25rem;
+  max-width: 100%;
+  padding-inline: 0.625rem;
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.unfol-data-view :is(select, .unfol-table):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.unfol-data-view table {
+  width: 100%;
+  font-size: 0.875rem;
+}
+
+.unfol-data-view :is(th, td) {
+  padding: 0.375rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+  text-align: start;
+}
+
+.unfol-data-view :is(.unfol-number, th:last-child) {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.unfol-data-view .unfol-chart ul {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.unfol-data-view .unfol-chart li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  font-size: 0.875rem;
+}
+
+.unfol-data-view .unfol-chart-track {
+  grid-column: 1 / -1;
+  border-radius: 0.25rem;
+  background: var(--muted);
+  color: var(--chart-1);
+  overflow: hidden;
+}
