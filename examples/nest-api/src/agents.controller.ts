@@ -67,6 +67,11 @@ export class AgentsController {
     return this.fevex.unfolSales(id, month, auth);
   }
 
+  @Post('unfol/chat/:sessionId/query')
+  queryUnfolData(@Param('sessionId') id: string, @Body() body: unknown, @RequestHeaders('authorization') auth?: string) {
+    return this.fevex.queryUnfolData(id, body, auth);
+  }
+
   @Patch('unfol/chat/:sessionId/runs/:runId/dashboards/:toolCallId')
   unfolMonth(
     @Param('sessionId') id: string, @Param('runId') runId: string,
@@ -117,8 +122,8 @@ export class AgentsController {
 
   @Get('unfol/test')
   unfolFixture() {
-    const { calls, salesMonths, spec, erpModelCalls } = this.fevex.unfolFixture();
-    return { calls, salesMonths, spec, erpModelCalls };
+    const { calls, salesMonths, spec, erpModelCalls, dataViewModelCalls } = this.fevex.unfolFixture();
+    return { calls, salesMonths, spec, erpModelCalls, dataViewModelCalls };
   }
 
   @Patch('unfol/test')

@@ -9,6 +9,7 @@ import {
   dashboardFilename, isMonth, readDashboardEvent, requiredSalesNodes, salesAgentName, salesCapability, salesDataShape,
   type DashboardReference,
 } from '../../unfol/sales';
+import { dataViewsAgentName } from '../../unfol/data-views';
 import { demoAuthEnabled, resolveDemoContext, type DemoAuthorization } from './authorization';
 import type { UnfolFixture } from './unfol.fixture';
 
@@ -26,7 +27,7 @@ export const unfolAgentCatalog = {
   examples: ['Créame un dashboard de ventas'],
 };
 
-const createViewResult = z.union([
+export const createViewResult = z.union([
   z.object({ ok: z.literal(true), artifactId: z.string() }),
   z.object({ ok: z.literal(false), code: z.enum([
     'MISSING_CAPABILITY', 'INVALID_SPEC', 'MODEL_ERROR', 'ARTIFACT_WRITE_ERROR',
@@ -134,7 +135,7 @@ export class UnfolChat {
   }
 
   recordTurn(run: RunRecord, input: unknown) {
-    if ('agentName' in run && run.agentName === salesAgentName && typeof input === 'string') {
+    if ('agentName' in run && [salesAgentName, dataViewsAgentName].includes(run.agentName) && typeof input === 'string') {
       this.db.run('INSERT OR IGNORE INTO unfol_turns VALUES (?, ?, ?)', [run.id, run.sessionId, input]);
     }
   }
@@ -189,7 +190,10 @@ export class UnfolChat {
     const result = z.strictObject({ month: z.string().refine(isMonth) }).safeParse(body);
     if (!result.success) throw new BadRequestException('Invalid sales month.');
     const events = await fevex.listEvents(runId);
-    if (!events.some((event) => event.type === 'artifact.created' && readDashboardEvent(event)?.toolCallId === toolCallId)) {
+    if (!events.some((event) => {
+      const card = event.type === 'artifact.created' ? readDashboardEvent(event) : undefined;
+      return card && !card.kind && card.toolCallId === toolCallId;
+    })) {
       throw new NotFoundException('Unknown dashboard.');
     }
     this.db.run(`
@@ -199,10 +203,14 @@ export class UnfolChat {
     return { lastLoadedMonth: result.data.month };
   }
 
-  private requireSession(sessionId: string, authorization?: string) {
+  authorizeDataView(sessionId: string, authorization?: string) {
+    this.requireSession(sessionId, authorization, dataViewsAgentName);
+  }
+
+  private requireSession(sessionId: string, authorization?: string, agent = salesAgentName) {
     const context = resolveDemoContext(authorization, demoAuthEnabled());
     if (!context) throw new UnauthorizedException();
-    if (!this.authorization.authorize({ action: 'start', kind: 'agent', name: salesAgentName, sessionId, context })) {
+    if (!this.authorization.authorize({ action: 'start', kind: 'agent', name: agent, sessionId, context })) {
       throw new ForbiddenException();
     }
   }
