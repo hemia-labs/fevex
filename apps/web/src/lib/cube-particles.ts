@@ -12,10 +12,12 @@ function fade(value: number) {
   return t * t * (3 - 2 * t);
 }
 
+export type CopyBounds = Pick<DOMRectReadOnly, 'left' | 'top' | 'right' | 'bottom'>;
+
 export function drawParticles(
   ctx: CanvasRenderingContext2D, time: number, width: number, height: number,
   { ruby, highlight, font }: { ruby: string; highlight: string; font: string },
-  { cx, cy, scale, yaw, copy }: { cx: number; cy: number; scale: number; yaw: number; copy: DOMRect[] },
+  { cx, cy, scale, yaw, copy }: { cx: number; cy: number; scale: number; yaw: number; copy: CopyBounds[] },
 ) {
   const mobile = width <= 860;
   const pitch = mobile ? 15 : 19;

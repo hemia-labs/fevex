@@ -1,3 +1,5 @@
+import type { CopyBounds } from '../lib/cube-particles';
+
 document.querySelectorAll<HTMLElement>('[data-hero-motion]').forEach(async (host) => {
   const canvas = host.querySelector<HTMLCanvasElement>('canvas[data-visual]');
   const context = canvas?.getContext('2d', { alpha: true });
@@ -12,7 +14,7 @@ document.querySelectorAll<HTMLElement>('[data-hero-motion]').forEach(async (host
     ruby: token('ruby-red'), highlight: token('ruby-text'), ivory: token('warm-ivory'),
     silver: token('silver-mist'), black: token('obsidian'), font: token('font-mono'),
   };
-  let layout = { artHeight: 0, copy: [] as DOMRect[] };
+  let layout = { artHeight: 0, copy: [] as CopyBounds[] };
   let width = 0;
   let height = 0;
   let elapsed = 0;
@@ -69,14 +71,20 @@ document.querySelectorAll<HTMLElement>('[data-hero-motion]').forEach(async (host
 
 // Measure individual lines when layout changes so the animation never needs
 // to read the DOM while drawing, even when the headline wraps on mobile.
-function measureCopy(host: HTMLElement) {
+function measureCopy(host: HTMLElement): CopyBounds[] {
   const origin = host.getBoundingClientRect();
   const areas = host.querySelectorAll('h1, .hero-description, .hero-actions a, .install-command');
   return Array.from(areas).flatMap((area) => {
     const range = document.createRange();
     range.selectNodeContents(area);
     const rects = area.matches('h1, p') ? range.getClientRects() : area.getClientRects();
-    return Array.from(rects, r => new DOMRect(r.left - origin.left, r.top - origin.top, r.width, r.height));
+    // Particle visibility reads these bounds thousands of times per frame.
+    // Snapshot the coordinates once instead of calling DOMRect getters in that loop.
+    return Array.from(rects, r => {
+      const left = r.left - origin.left;
+      const top = r.top - origin.top;
+      return { left, top, right: left + r.width, bottom: top + r.height };
+    });
   });
 }
 
