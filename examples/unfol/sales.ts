@@ -1,3 +1,5 @@
+import { composeViewToolName, dataViewFilename } from './data-views';
+
 export const salesAgentName = 'sales-dashboard';
 export const dashboardFilename = 'dashboard.unfol.json';
 export const isMonth = (value: unknown): value is string =>
@@ -5,6 +7,9 @@ export const isMonth = (value: unknown): value is string =>
 
 export type SalesData = { total: number; daily: { date: string; amount: number }[] };
 export type DashboardReference = {
+  kind?: 'data';
+  viewId?: string;
+  revision?: number;
   runId: string;
   toolCallId: string;
   artifactId: string;
@@ -63,12 +68,22 @@ export function readDashboardEvent(event: {
   payload: {
     toolName?: string;
     toolCallId?: string;
-    descriptor: { filename: string; mimeType: string; artifactId: string };
+    descriptor: { filename: string; mimeType: string; artifactId: string; metadata?: Record<string, unknown> };
   };
 }): DashboardReference | undefined {
   const { toolName, toolCallId, descriptor } = event.payload;
-  if (toolName === 'create_view' && toolCallId && descriptor.filename === dashboardFilename
-    && descriptor.mimeType === 'application/json') {
-    return { runId: event.runId, toolCallId, artifactId: descriptor.artifactId, lastLoadedMonth: null };
+  if (!toolCallId || descriptor.mimeType !== 'application/json') return;
+  const card = { runId: event.runId, toolCallId, artifactId: descriptor.artifactId, lastLoadedMonth: null };
+  if (toolName === 'create_view' && descriptor.filename === dashboardFilename) return card;
+  if (toolName === composeViewToolName && descriptor.filename === dataViewFilename) {
+    return { ...card, kind: 'data', ...dataViewRevision(descriptor) };
   }
+}
+
+export function dataViewRevision({ artifactId, metadata }: { artifactId: string; metadata?: Record<string, unknown> }) {
+  const { viewId, revision } = metadata ?? {};
+  if (typeof viewId === 'string' && typeof revision === 'number' && Number.isSafeInteger(revision) && revision > 0) {
+    return { viewId, revision };
+  }
+  return { viewId: artifactId, revision: 0 };
 }

@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { createReadStream, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
-  All, BadRequestException, Body, Controller, Get, Headers as RequestHeaders, NotFoundException,
+  All, BadRequestException, Body, Controller, Get, Header, Headers as RequestHeaders, NotFoundException,
   Param, Patch, Post, Query, Req, Res, StreamableFile,
 } from '@nestjs/common';
 import { FevexService } from './fevex.service';
@@ -57,6 +57,19 @@ export class AgentsController {
     return new StreamableFile(createReadStream(path), { type: 'text/javascript; charset=utf-8' });
   }
 
+  @Get('unfol/casa-nopal.mjs')
+  casaNopalRuntime() {
+    const path = this.fevex.casaNopalBundle;
+    if (!path || !existsSync(path)) throw new NotFoundException();
+    return new StreamableFile(createReadStream(path), { type: 'text/javascript; charset=utf-8' });
+  }
+
+  @Get('unfol/casa-nopal/chat/:sessionId')
+  @Header('Cache-Control', 'no-store')
+  casaNopalHistory(@Param('sessionId') id: string, @RequestHeaders('authorization') auth?: string) {
+    return this.fevex.casaNopalHistory(id, auth);
+  }
+
   @Get('unfol/chat/:sessionId')
   unfolHistory(@Param('sessionId') id: string, @RequestHeaders('authorization') auth?: string) {
     return this.fevex.unfolHistory(id, auth);
@@ -65,6 +78,11 @@ export class AgentsController {
   @Get('unfol/chat/:sessionId/sales')
   unfolSales(@Param('sessionId') id: string, @Query('month') month: unknown, @RequestHeaders('authorization') auth?: string) {
     return this.fevex.unfolSales(id, month, auth);
+  }
+
+  @Post('unfol/chat/:sessionId/query')
+  queryUnfolData(@Param('sessionId') id: string, @Body() body: unknown, @RequestHeaders('authorization') auth?: string) {
+    return this.fevex.queryUnfolData(id, body, auth);
   }
 
   @Patch('unfol/chat/:sessionId/runs/:runId/dashboards/:toolCallId')
@@ -117,8 +135,8 @@ export class AgentsController {
 
   @Get('unfol/test')
   unfolFixture() {
-    const { calls, salesMonths, spec, erpModelCalls } = this.fevex.unfolFixture();
-    return { calls, salesMonths, spec, erpModelCalls };
+    const { calls, salesMonths, spec, erpModelCalls, dataViewModelCalls } = this.fevex.unfolFixture();
+    return { calls, salesMonths, spec, erpModelCalls, dataViewModelCalls };
   }
 
   @Patch('unfol/test')

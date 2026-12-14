@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { createFevexHttpClient } from '@fevex/core/http/client';
+import { dataCollections } from '../../unfol/data-views';
 import type { JsonValue } from '@fevex/core';
 import {
   isMonth, isSalesData, salesCapability,
@@ -134,9 +135,13 @@ function createComponents() {
   };
 }
 
-export function UnfolDashboard({ apiUrl, sessionId, card }: {
-  apiUrl: string; sessionId: string; card: DashboardReference;
-}) {
+type DashboardProps = { apiUrl: string; sessionId: string; card: DashboardReference };
+
+export function UnfolDashboard(props: DashboardProps) {
+  return props.card.kind === 'data' ? <DataView {...props} /> : <SalesDashboard {...props} />;
+}
+
+function SalesDashboard({ apiUrl, sessionId, card }: DashboardProps) {
   const target = useRef<HTMLDivElement>(null);
   const retry = useRef<() => void>(() => {});
   const [loading, setLoading] = useState(true);
@@ -240,6 +245,114 @@ export function UnfolDashboard({ apiUrl, sessionId, card }: {
       <div ref={target} />
       {loading && <p role="status">Cargando ventas…</p>}
       {error && <div role="alert">{error} <button type="button" onClick={() => retry.current()}>Reintentar</button></div>}
+    </section>
+  );
+}
+
+type MountedDataView = { updateSpec(spec: unknown): void; unmount(): void };
+
+type DataRuntime = {
+  createUnfol(registry: { catalog: object; components: object; queries: unknown }): {
+    mount(target: Element, spec: unknown): MountedDataView;
+  };
+  createStarterCatalog(host: { collections: typeof dataCollections }): object;
+  createStarterComponents(): object;
+  createQueryHost(
+    handlers: Record<string, never>,
+    execute: (query: { name: string }, context: { signal: AbortSignal }) => Promise<unknown>,
+  ): unknown;
+};
+
+function DataView({ apiUrl, sessionId, card }: DashboardProps) {
+  const target = useRef<HTMLDivElement>(null);
+  const mounted = useRef<MountedDataView | undefined>(undefined);
+  const statuses = useRef(new Map<string, string>());
+  const [attempt, setAttempt] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [mountError, setMountError] = useState('');
+  const [queryStatus, setQueryStatus] = useState({ pending: false, error: '' });
+
+  useEffect(() => () => {
+    mounted.current?.unmount();
+    mounted.current = undefined;
+    statuses.current.clear();
+  }, [apiUrl, sessionId]);
+
+  useEffect(() => {
+    const container = target.current;
+    if (!container) return;
+    const lifetime = new AbortController();
+    const url = `${sessionPath(apiUrl, sessionId)}/query`;
+    const client = createFevexHttpClient({
+      baseUrl: apiUrl,
+      fetch: (input, init) => fetch(input, { ...init, signal: lifetime.signal, cache: 'no-store' }),
+    });
+
+    function status(name: string, value: string) {
+      statuses.current.set(name, value);
+      const values = [...statuses.current.values()];
+      setQueryStatus({ pending: values.includes('loading'), error: values.find(state => state !== 'loading' && state !== '') ?? '' });
+    }
+
+    async function load(container: HTMLElement) {
+      setLoading(true);
+      setMountError('');
+      try {
+        const mountUrl = `${apiUrl}/unfol/runtime.mjs`;
+        const [runtime, spec] = await Promise.all([
+          import(/* webpackIgnore: true */ /* turbopackIgnore: true */ mountUrl) as Promise<DataRuntime>,
+          client.getArtifact(card.artifactId).then(response => response.json()),
+        ]);
+        if (lifetime.signal.aborted) return;
+        statuses.current.clear();
+        setQueryStatus({ pending: false, error: '' });
+        if (mounted.current) {
+          mounted.current.updateSpec(spec);
+          return;
+        }
+        const catalog = runtime.createStarterCatalog({ collections: dataCollections });
+        const queries = runtime.createQueryHost({}, async (query, { signal }) => {
+          status(query.name, 'loading');
+          try {
+            const rows = await fetchJson<unknown[]>(url, {
+              method: 'POST', body: JSON.stringify(query), headers: { 'content-type': 'application/json' }, signal,
+            });
+            if (!signal.aborted) status(query.name, '');
+            return rows;
+          } catch (error) {
+            if (!signal.aborted) {
+              const code = error instanceof Error ? error.message : '';
+              const message = code === 'HTTP 401' || code === 'HTTP 403'
+                ? 'Tu sesión no tiene acceso a esta colección.'
+                : code === 'HTTP 429' ? 'Hay demasiadas solicitudes. Espera un momento y cambia el filtro.'
+                  : 'No se pudieron cargar los datos de la vista.';
+              status(query.name, message);
+            }
+            throw error;
+          }
+        });
+        mounted.current = runtime.createUnfol({ catalog, components: runtime.createStarterComponents(), queries }).mount(container, spec);
+      } catch {
+        if (!lifetime.signal.aborted) setMountError(mounted.current ? 'No se pudo aplicar la revisión.' : 'No se pudo abrir la vista.');
+      } finally {
+        if (!lifetime.signal.aborted) setLoading(false);
+      }
+    }
+
+    queueMicrotask(() => { if (!lifetime.signal.aborted) void load(container); });
+    return () => lifetime.abort();
+  }, [apiUrl, sessionId, card.artifactId, attempt]);
+
+  return (
+    <section aria-label="Vista de datos" className="unfol-dashboard unfol-data-view" data-artifact-id={card.artifactId} data-revision={card.revision}>
+      <div ref={target} />
+      {loading || queryStatus.pending ? <p role="status">Cargando vista…</p> : null}
+      {mountError || queryStatus.error ? (
+        <div role="alert">
+          {mountError || queryStatus.error}{' '}
+          <button type="button" onClick={() => setAttempt(value => value + 1)}>Reintentar</button>
+        </div>
+      ) : null}
     </section>
   );
 }

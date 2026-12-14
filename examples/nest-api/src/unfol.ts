@@ -3,12 +3,14 @@ import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { defineAgent, defineTool, type Fevex, type ModelGateway, type RunRecord } from '@fevex/core';
+import { defineAgent, defineTool, type Fevex, type JsonValue, type ModelGateway, type RunRecord } from '@fevex/core';
 import { z } from 'zod';
+import { casaNopalAnswer, casaNopalName } from '../../unfol/casa-nopal';
 import {
   dashboardFilename, isMonth, readDashboardEvent, requiredSalesNodes, salesAgentName, salesCapability, salesDataShape,
   type DashboardReference,
 } from '../../unfol/sales';
+import { dataViewsAgentName } from '../../unfol/data-views';
 import { demoAuthEnabled, resolveDemoContext, type DemoAuthorization } from './authorization';
 import type { UnfolFixture } from './unfol.fixture';
 
@@ -26,8 +28,8 @@ export const unfolAgentCatalog = {
   examples: ['Créame un dashboard de ventas'],
 };
 
-const createViewResult = z.union([
-  z.object({ ok: z.literal(true), artifactId: z.string() }),
+export const createViewResult = z.union([
+  z.object({ ok: z.literal(true), artifactId: z.string(), revised: z.literal(true).optional() }),
   z.object({ ok: z.literal(false), code: z.enum([
     'MISSING_CAPABILITY', 'INVALID_SPEC', 'MODEL_ERROR', 'ARTIFACT_WRITE_ERROR',
   ]), message: z.string() }),
@@ -45,6 +47,7 @@ type Generated = { ok: true; spec: unknown } | {
   message: string;
 };
 type PackedGenerator<TRequest> = {
+  prepareGeneration(request: TRequest): { schema: Record<string, JsonValue> };
   createGenerator(complete: (request: TRequest) => Promise<unknown>):
     (request: TRequest) => Promise<Generated>;
 };
@@ -130,13 +133,53 @@ export class UnfolChat {
         run_id TEXT NOT NULL, tool_call_id TEXT NOT NULL, month TEXT NOT NULL,
         PRIMARY KEY (run_id, tool_call_id)
       );
+      CREATE TABLE IF NOT EXISTS casa_nopal_turns (
+        run_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, prompt TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS casa_nopal_turns_session ON casa_nopal_turns(session_id);
     `);
   }
 
   recordTurn(run: RunRecord, input: unknown) {
-    if ('agentName' in run && run.agentName === salesAgentName && typeof input === 'string') {
+    if ('agentName' in run && [salesAgentName, dataViewsAgentName].includes(run.agentName) && typeof input === 'string') {
       this.db.run('INSERT OR IGNORE INTO unfol_turns VALUES (?, ?, ?)', [run.id, run.sessionId, input]);
     }
+    if (run.kind === 'workflow' && run.workflowName === casaNopalName
+      && input && typeof input === 'object' && 'prompt' in input && typeof input.prompt === 'string') {
+      this.db.run('INSERT OR IGNORE INTO casa_nopal_turns VALUES (?, ?, ?)', [run.id, run.sessionId, input.prompt]);
+    }
+  }
+
+  async casaNopalHistory(
+    fevex: { getRun(runId: string): Promise<RunRecord<JsonValue> | undefined> }, sessionId: string, authorization?: string,
+  ) {
+    this.requireSession(sessionId, authorization, { kind: 'workflow', name: casaNopalName });
+    const turns = this.db.query<Turn, [string]>(
+      'SELECT run_id AS runId, prompt FROM casa_nopal_turns WHERE session_id = ? ORDER BY rowid',
+    ).all(sessionId);
+    if (!turns.length) throw new NotFoundException('No se encontró esta conversación de Casa Nopal.');
+    const runs = await Promise.all(turns.map(({ runId }) => fevex.getRun(runId)));
+    // The journal already persists the validated workflow output for each turn.
+    let spec: JsonValue | undefined;
+    const history = turns.map(({ runId, prompt }, index) => {
+      const run = runs[index];
+      const output = run?.status === 'completed' ? run.output : undefined;
+      let answer = run?.error ?? '';
+      let turnSpec: JsonValue | undefined;
+      if (output && typeof output === 'object' && !Array.isArray(output)) {
+        if (typeof output.answer === 'string') answer = output.answer;
+        if (output.spec) {
+          if (!answer) answer = casaNopalAnswer(spec !== undefined);
+          turnSpec = spec = output.spec;
+        }
+      }
+      return {
+        runId, prompt, answer, spec: turnSpec, status: run?.status,
+        startedAt: run?.createdAt,
+        completedAt: run?.status === 'running' ? undefined : run?.updatedAt,
+      };
+    });
+    return { turns: history, spec };
   }
 
   async history(fevex: Fevex, sessionId: string, authorization?: string) {
@@ -189,7 +232,10 @@ export class UnfolChat {
     const result = z.strictObject({ month: z.string().refine(isMonth) }).safeParse(body);
     if (!result.success) throw new BadRequestException('Invalid sales month.');
     const events = await fevex.listEvents(runId);
-    if (!events.some((event) => event.type === 'artifact.created' && readDashboardEvent(event)?.toolCallId === toolCallId)) {
+    if (!events.some((event) => {
+      const card = event.type === 'artifact.created' ? readDashboardEvent(event) : undefined;
+      return card && !card.kind && card.toolCallId === toolCallId;
+    })) {
       throw new NotFoundException('Unknown dashboard.');
     }
     this.db.run(`
@@ -199,10 +245,17 @@ export class UnfolChat {
     return { lastLoadedMonth: result.data.month };
   }
 
-  private requireSession(sessionId: string, authorization?: string) {
+  authorizeDataView(sessionId: string, authorization?: string) {
+    this.requireSession(sessionId, authorization, { kind: 'agent', name: dataViewsAgentName });
+  }
+
+  private requireSession(
+    sessionId: string, authorization?: string,
+    target: { kind: 'agent' | 'workflow'; name: string } = { kind: 'agent', name: salesAgentName },
+  ) {
     const context = resolveDemoContext(authorization, demoAuthEnabled());
     if (!context) throw new UnauthorizedException();
-    if (!this.authorization.authorize({ action: 'start', kind: 'agent', name: salesAgentName, sessionId, context })) {
+    if (!this.authorization.authorize({ action: 'start', ...target, sessionId, context })) {
       throw new ForbiddenException();
     }
   }

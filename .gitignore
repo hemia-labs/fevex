@@ -14,3 +14,5 @@ docs/
 !apps/web/src/content/
 !apps/web/src/content/docs/
 !apps/web/src/content/docs/**
+
+/examples/next-playground/test-results/

@@ -119,6 +119,36 @@ jobs:
       - run: bun run --cwd packages/postgres typecheck
       - run: bun run --cwd packages/postgres test
 
+  unfol:
+    name: Unfol and Casa Nopal
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: hemia-labs/unfol
+          ref: 1e9f984cf6b0aadec39e6219be0661dd29686690
+          path: unfol
+          persist-credentials: false
+      - uses: pnpm/action-setup@f53f5227a9e83886ab598c617f3c170fab62f0d3 # v6
+        with:
+          package_json_file: unfol/package.json
+      - run: pnpm install --frozen-lockfile
+        working-directory: unfol
+      - run: pnpm exec playwright install --with-deps chromium
+        working-directory: unfol
+      - name: Run the Unfol host acceptance suite
+        working-directory: unfol
+        env:
+          FEVEX_REPO: ${{ github.workspace }}
+        run: pnpm test:e2e:fevex --reporter=list,./e2e-fevex/required-flows-reporter.ts
+      - run: bun run prepare:unfol "$GITHUB_WORKSPACE/unfol"
+      - run: bun run --cwd examples/next-playground test:inventory
+
   examples:
     name: Examples integration
     needs: build
@@ -197,7 +227,7 @@ jobs:
   framework:
     name: Framework validation
     if: always()
-    needs: [checks, build, packages, postgres, examples, consumers]
+    needs: [checks, build, packages, postgres, examples, consumers, unfol]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:

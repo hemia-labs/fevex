@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createResearchConnections, createResearchFixtures } from '../../research/agent';
 import { evaluateResearch } from '../../research/evaluation';
@@ -33,9 +34,11 @@ import {
 import { CatalogedArtifactStore, FileSystemArtifactStore } from '@fevex/core/artifacts';
 import { createSQLiteArtifactCatalog, createSQLiteRunStore } from '@fevex/sqlite';
 import { createViewTool, UnfolChat, unfolAgent, unfolAgentCatalog } from './unfol';
+import { composeDataViewTool, createCodexDataViewModel, dataViewsAgent, dataViewsCatalogEntry, queryDataView } from './unfol-views';
 import { UnfolFixture } from './unfol.fixture';
 import { ErpReviews } from './erp-review';
 import { erpAgents } from './erp-agents';
+import { inventoryModelAgent, casaNopalWorkflow, casaNopalWorkflowCatalog } from './casa-nopal';
 import { erpAgentWorkflow, erpPlanningAgent, erpReviewWorkflow, erpVerificationAgent } from '../../unfol/erp-review';
 import {
   agentCatalog,
@@ -72,6 +75,9 @@ export class FevexService {
   readonly previewFrameSource: PreviewFrameSource;
 
   readonly unfolDirectory = process.env.FEVEX_UNFOL_DIR;
+  readonly casaNopalBundle = this.unfolDirectory && resolve(this.unfolDirectory, 'casa-nopal.mjs');
+  private readonly casaNopalEnabled = this.unfolDirectory && this.casaNopalBundle
+    && existsSync(this.casaNopalBundle) && existsSync(resolve(this.unfolDirectory, 'casa-nopal-catalog.json'));
   private readonly unfol?: UnfolChat;
   private readonly erpReviews?: ErpReviews;
 
@@ -83,7 +89,7 @@ export class FevexService {
         { id: 'default', provider: undefined, model: 'fixture', efforts: ['provider-default'] },
         { id: 'openai', provider: 'openai', model: 'erp-fixture', efforts: ['provider-default'] },
       ],
-    } : createModels();
+    } : createModels(this.unfolDirectory);
     this.models = configured.models;
     this.modelCatalog = configured.catalog;
     const sandbox: Sandbox = createLocalSandbox({
@@ -119,6 +125,10 @@ export class FevexService {
     const createView = this.unfolDirectory
       ? createViewTool(this.unfolDirectory, fixture?.generator() ?? configured.models.default, fixture)
       : undefined;
+    const composeView = this.unfolDirectory && artifactCatalog
+      ? composeDataViewTool(this.unfolDirectory, fixture?.collectionGenerator() ?? configured.models.default, artifactCatalog,
+        async runId => (await this.fevex.getRun(runId))?.sessionId)
+      : undefined;
     if (createView) {
       this.unfol = new UnfolChat(process.env.FEVEX_UNFOL_CHAT_DB ?? '.fevex/unfol-chat.sqlite', this.authorization, fixture);
     }
@@ -132,15 +142,23 @@ export class FevexService {
     }
     const openai = configured.models.openai;
     const agentReview = openai && this.erpReviews;
+    const casaNopalModelAgent = inventoryModelAgent(Boolean(configured.models.codex));
     this.fevex = createFevex({
       models: configured.models,
-      agents: [...agents, ...(createView ? [unfolAgent] : []), ...(agentReview ? erpAgents : [])],
+      agents: [
+        ...agents,
+        ...(createView ? [unfolAgent] : []),
+        ...(composeView ? [dataViewsAgent] : []),
+        ...(agentReview ? erpAgents : []),
+        ...(this.casaNopalEnabled ? [casaNopalModelAgent] : []),
+      ],
       workflows: [
         ...workflows,
         ...(this.erpReviews ? [this.erpReviews.workflow()] : []),
         ...(agentReview ? [agentReview.agentWorkflow()] : []),
+        ...(this.casaNopalEnabled ? [casaNopalWorkflow(this.unfolDirectory!)] : []),
       ],
-      tools: [...tools, ...(createView ? [createView] : []), ...(agentReview ? agentReview.agentTools(openai) : [])],
+      tools: [...tools, ...(createView ? [createView] : []), ...(composeView ? [composeView] : []), ...(agentReview ? agentReview.agentTools(openai) : [])],
       artifacts,
       connections: [...connections, ...researchConnections],
       contextProviders,
@@ -161,7 +179,8 @@ export class FevexService {
       fevex: this.fevex,
       maxConnections: envPositiveInteger('FEVEX_MAX_CONNECTIONS', 64),
       authorize: (access) =>
-        !(access.action === 'start' && internalErpRuns.has(access.name)) && this.authorization.authorize(access),
+        !(access.action === 'start' && (internalErpRuns.has(access.name) || access.name === casaNopalModelAgent.name))
+        && this.authorization.authorize(access),
       artifacts,
       artifactCatalog,
       authorizeArtifact: async (access) => {
@@ -190,7 +209,7 @@ export class FevexService {
   }
 
   listAgents() {
-    return (this.unfol ? [...agentCatalog, unfolAgentCatalog] : agentCatalog).map(({ name, label, description, instructions, examples }) => ({
+    return (this.unfol ? [...agentCatalog, dataViewsCatalogEntry, unfolAgentCatalog] : agentCatalog).map(({ name, label, description, instructions, examples }) => ({
       name,
       label,
       description,
@@ -203,8 +222,18 @@ export class FevexService {
     return this.requireUnfol().history(this.fevex, sessionId, authorization);
   }
 
+  casaNopalHistory(sessionId: string, authorization?: string) {
+    if (!this.casaNopalEnabled) throw new NotFoundException();
+    return this.requireUnfol().casaNopalHistory(this.fevex, sessionId, authorization);
+  }
+
   unfolSales(sessionId: string, month: unknown, authorization?: string) {
     return this.requireUnfol().sales(sessionId, month, authorization);
+  }
+
+  queryUnfolData(sessionId: string, body: unknown, authorization?: string) {
+    this.requireUnfol().authorizeDataView(sessionId, authorization);
+    return queryDataView(this.unfolDirectory!, body);
   }
 
   saveUnfolMonth(sessionId: string, runId: string, toolCallId: string, body: unknown, authorization?: string) {
@@ -260,7 +289,8 @@ export class FevexService {
   }
 
   listWorkflows() {
-    return workflowCatalog.map(({ name, label, description, instructions, examples }) => ({
+    const catalog = this.casaNopalEnabled ? [...workflowCatalog, casaNopalWorkflowCatalog] : workflowCatalog;
+    return catalog.map(({ name, label, description, instructions, examples }) => ({
       name,
       label,
       description,
@@ -336,7 +366,7 @@ function envPositiveInteger(name: string, fallback: number): number {
   return Number.isSafeInteger(value) && value > 0 ? value : fallback;
 }
 
-function createModels() {
+function createModels(unfolDirectory?: string) {
   const provider = process.env.FEVEX_PROVIDER ?? 'deepseek';
   const model = process.env.FEVEX_MODEL;
   const models: Record<string, ModelGateway> = {};
@@ -358,6 +388,10 @@ function createModels() {
     })(process.env.OPENAI_MODEL ?? (provider === 'openai' ? model : undefined) ?? 'gpt-5.6');
   }
 
+  if (provider === 'codex') {
+    if (!unfolDirectory) throw new Error('Set FEVEX_UNFOL_DIR to use Codex CLI for Crear vistas.');
+    models.codex = createCodexDataViewModel(unfolDirectory);
+  }
   const defaultModel = models[provider];
   if (!defaultModel) {
     throw new Error(
@@ -377,6 +411,7 @@ function createModels() {
 }
 
 function reasoningEfforts(provider: string | undefined): ReasoningEffort[] {
+  if (provider === 'codex') return ['provider-default'];
   return provider === 'deepseek'
     ? ['provider-default', 'none', 'low', 'high', 'xhigh', 'max']
     : ['provider-default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];

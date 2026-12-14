@@ -448,6 +448,17 @@ export class ErpReviews {
         if (!(error instanceof FevexRunError) || error.code !== 'RUN_WAIT_TIMEOUT') throw error;
       }
     }
+    const final = await fevex.getRun<ReviewOutcome>(row.runId);
+    if (final?.output?.permissionDenied) {
+      // The ERP kept the assignments that were already committed. Reopen the
+      // review so the operator can confirm the remaining orders after the
+      // permission is restored; the ERP deduplicates the replayed requests.
+      const reset = this.db.run(
+        "UPDATE erp_reviews SET status = 'pending', revision = revision + 1 WHERE id = ? AND status = 'confirmed'",
+        [row.id],
+      );
+      if (reset.changes === 1) return this.startReview(fevex, this.load(row.id, row.owner), context);
+    }
     return this.snapshot(fevex, row);
   }
 
