@@ -2,6 +2,7 @@ import { defineConfig } from 'astro/config';
 
 import tailwindcss from '@tailwindcss/vite';
 import starlight from '@astrojs/starlight';
+import { color } from './src/styles/tokens.ts';
 
 export default defineConfig({
   site: 'https://fevex.dev',
@@ -26,14 +27,41 @@ export default defineConfig({
       customCss: ['./src/styles/starlight-brand.css'],
       components: {
         ThemeProvider: './src/components/DocsThemeProvider.astro',
+        PageTitle: './src/components/DocsPageTitle.astro',
       },
       expressiveCode: {
+        defaultProps: {
+          wrap: true,
+          hangingIndent: 2,
+          overridesByLang: {
+            ts: { title: 'TypeScript' },
+            bash: { title: 'Terminal', frame: 'code' },
+            json: { title: 'JSON' },
+            md: { title: 'Markdown' },
+            text: { title: 'Text' },
+          },
+        },
+        // Expressive Code needs literal colors at build time for syntax contrast checks.
+        customizeTheme(theme) {
+          const dark = theme.type === 'dark';
+          theme.fg = dark ? color.warmIvory : color.graphite;
+          theme.bg = dark ? color.obsidian : color.warmIvory;
+          theme.colors['editor.foreground'] = theme.fg;
+          theme.colors['editor.background'] = theme.bg;
+          theme.settings = [
+            { scope: ['keyword', 'storage'], settings: { foreground: dark ? color.rubyText : color.rubyRed } },
+            { scope: ['string'], settings: { foreground: dark ? '#F8B6C2' : '#991B39' } },
+            { scope: ['comment', 'punctuation'], settings: { foreground: dark ? color.silverMist : '#545B66' } },
+          ];
+        },
         styleOverrides: {
-          borderRadius: '0.5rem',
+          borderRadius: 'var(--docs-panel-radius)',
           borderColor: 'var(--sl-color-hairline-light)',
           codeFontFamily: 'var(--brand-font-mono)',
           codeFontSize: '0.8125rem',
-          codeLineHeight: '1.7',
+          codeLineHeight: '1.6',
+          codePaddingBlock: 'var(--docs-panel-pad)',
+          codePaddingInline: 'var(--docs-panel-pad)',
         },
       },
       sidebar: [

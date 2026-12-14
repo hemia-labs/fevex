@@ -26,7 +26,11 @@ function page({ allowed = true } = {}) {
   });
   const document = node({ hidden: false, activeElement: null });
   const summary = node();
-  const nav = node({ open: true, children: { summary: [summary] } });
+  const nav = node({
+    open: true, children: { summary: [summary] },
+    contains(target) { return target === this || target === summary; },
+  });
+  const mobile = node({ matches: true });
   const tabs = [0, 1, 2].map((i) => node({ attributes: { "aria-controls": `panel-${i}` } }));
   const panels = [0, 1, 2].map((i) => node({ id: `panel-${i}` }));
   const group = node({ children: { '[role="tab"]': tabs, '[role="tabpanel"]': panels } });
@@ -56,11 +60,11 @@ function page({ allowed = true } = {}) {
   }
   runInNewContext(script, {
     document, navigator, IntersectionObserver,
-    window: { matchMedia: () => media, IntersectionObserver },
+    window: { matchMedia: query => query === "(max-width: 860px)" ? mobile : media, IntersectionObserver },
     setTimeout: () => 1, clearTimeout() {},
   });
   return {
-    document, nav, summary, tabs, panels, copy, label, status, hero, toggle, media, navigator, observer,
+    document, nav, summary, mobile, tabs, panels, copy, label, status, hero, toggle, media, navigator, observer,
     node, get textarea() { return textarea; },
     /** @param {boolean} value */
     set nativeCopySucceeds(value) { nativeCopySucceeds = value; },
@@ -71,22 +75,33 @@ const p = page();
 await p.tabs[0].fire("keydown", { key: "ArrowLeft" });
 assert.equal(p.document.activeElement, p.tabs[2], "Left wraps and moves focus");
 assert.deepEqual(p.tabs.map((tab) => tab.tabIndex), [-1, -1, 0]);
-assert.deepEqual(p.panels.map((panel) => panel.hidden), [true, true, false]);
+assert.deepEqual(p.panels.map((panel) => panel.inert), [true, true, false]);
 await p.tabs[2].fire("keydown", { key: "Home" });
 assert.equal(p.tabs[0].getAttribute("aria-selected"), "true");
 await p.tabs[1].fire("click");
-assert.equal(p.panels[1].hidden, false);
+assert.deepEqual(p.panels.map((panel) => panel.inert), [true, false, true]);
 await p.nav.fire("keydown", { key: "Escape" });
 assert.equal(p.nav.open, false);
 assert.equal(p.document.activeElement, p.summary);
 p.nav.open = true;
 await p.nav.fire("click", { target: p.node({ selector: "a" }) });
 assert.equal(p.nav.open, false);
+for (const event of ["click", "focusin"]) {
+  p.nav.open = true;
+  await p.document.fire(event, { target: p.summary });
+  assert.equal(p.nav.open, true, `Menu stays open on internal ${event}`);
+  await p.document.fire(event, { target: p.node() });
+  assert.equal(p.nav.open, false, `Menu closes on outside ${event}`);
+}
+p.nav.open = true;
+p.mobile.matches = false;
+await p.mobile.fire("change");
+assert.equal(p.nav.open, false, "Switching to desktop dismisses the menu");
 
 await p.copy.fire("click");
 assert.equal(p.label.textContent, "Try again", "Native copy failure must not announce success");
 assert.equal(p.copy.dataset.copyState, "error");
-assert.equal(p.copy.disabled, false, "Failed copy permits retry");
+assert.equal(p.copy.getAttribute("aria-disabled"), "false", "Failed copy permits retry");
 assert.equal(p.textarea.removed, true);
 assert.equal(p.textarea.value, "private example code");
 p.navigator.clipboard = { writeText: async () => { throw new Error("Permission denied"); } };
@@ -95,6 +110,15 @@ await p.copy.fire("click");
 assert.equal(p.label.textContent, "Copied", "A successful native fallback is accepted");
 assert.equal(p.copy.dataset.copyState, "copied");
 assert.equal(p.status.textContent, "Copied to clipboard.");
+
+let requests = 0;
+p.navigator.clipboard = { writeText: async () => { requests++; } };
+const pendingCopy = p.copy.fire("click");
+assert.equal(p.copy.getAttribute("aria-disabled"), "true");
+assert.ok(!p.copy.disabled, "Keep the copy button focusable during a clipboard request");
+await Promise.all([pendingCopy, p.copy.fire("click")]);
+assert.equal(requests, 1, "Ignore repeated clicks until the request finishes");
+assert.equal(p.copy.getAttribute("aria-disabled"), "false");
 
 p.observer.callback([{ isIntersecting: true }]);
 assert.equal(p.hero.dataset.motion, "running");

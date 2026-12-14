@@ -1,0 +1,17 @@
+---
+import PageTitle from '@astrojs/starlight/components/PageTitle.astro';
+
+const { sidebar } = Astro.locals.starlightRoute;
+const index = sidebar.findIndex(
+  (group) => group.type === 'group' && group.entries.some((item) => item.type === 'link' && item.isCurrent),
+);
+const section = sidebar[index];
+---
+
+{section && (
+  <p class="docs-section-label" data-pagefind-ignore>
+    <span aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+    {section.label}
+  </p>
+)}
+<PageTitle />

@@ -1,4 +1,12 @@
 document.querySelectorAll<HTMLDetailsElement>("[data-mobile-nav]").forEach((menu) => {
+  const closeOutside = (event: Event) => {
+    if (menu.open && !menu.contains(event.target as Node)) menu.open = false;
+  };
+  document.addEventListener("click", closeOutside);
+  document.addEventListener("focusin", closeOutside);
+  window.matchMedia("(max-width: 860px)").addEventListener("change", () => {
+    menu.open = false;
+  });
   menu.addEventListener("click", (event) => {
     if ((event.target as Element).closest("a")) menu.open = false;
   });
@@ -18,7 +26,7 @@ document.querySelectorAll<HTMLElement>("[data-code-tabs]").forEach((group) => {
       item.tabIndex = item === tab ? 0 : -1;
     });
     panels.forEach((panel) => {
-      panel.hidden = panel.id !== tab.getAttribute("aria-controls");
+      panel.inert = panel.id !== tab.getAttribute("aria-controls");
     });
   };
   if (tabs.length) select(tabs.find((tab) => tab.getAttribute("aria-selected") === "true") || tabs[0]);
@@ -67,10 +75,11 @@ document.querySelectorAll<HTMLButtonElement>("[data-copy], [data-copy-target]").
   const originalLabel = label?.textContent || "Copy";
   let reset: ReturnType<typeof setTimeout>;
   button.addEventListener("click", async () => {
-    if (button.disabled) return;
+    if (button.disabled || button.getAttribute("aria-disabled") === "true") return;
     clearTimeout(reset);
     delete button.dataset.copyState;
-    button.disabled = true;
+    // Keep keyboard focus on the button while the clipboard request is pending.
+    button.setAttribute("aria-disabled", "true");
     const status = document.getElementById("copy-status");
     if (status) status.textContent = "";
     try {
@@ -87,7 +96,7 @@ document.querySelectorAll<HTMLButtonElement>("[data-copy], [data-copy-target]").
       if (label) label.textContent = "Try again";
       if (status) status.textContent = "Could not copy. Try again or select the code to copy it manually.";
     } finally {
-      button.disabled = false;
+      button.setAttribute("aria-disabled", "false");
       reset = setTimeout(() => {
         delete button.dataset.copyState;
         if (label) label.textContent = originalLabel;

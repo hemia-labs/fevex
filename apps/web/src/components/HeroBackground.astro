@@ -1,0 +1,86 @@
+---
+import Pause from 'lucide-astro/Pause';
+import Play from 'lucide-astro/Play';
+
+interface Props {
+  variant: 'arc' | 'cube' | 'flow' | 'core' | 'manta' | 'jellyfish';
+}
+const { variant } = Astro.props;
+---
+
+<div class="hero-background" data-full-hero={variant === 'cube' || variant === 'arc' ? '' : undefined} aria-hidden="true">
+  <canvas data-visual={variant} hidden></canvas>
+</div>
+<button class:list={['motion-toggle', { 'arc-toggle': variant === 'arc' }]} type="button" data-motion-toggle aria-label="Pause background animation" aria-pressed="false" hidden>
+  <Pause size={16} class="pause-icon" aria-hidden="true" />
+  <Play size={16} class="play-icon" aria-hidden="true" />
+</button>
+
+<script>
+  import '../scripts/hero-background';
+</script>
+
+<style>
+  .hero-background {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    background: radial-gradient(ellipse 26% 54% at 75% 50%, color-mix(in srgb, var(--brand-ruby-red) 13%, transparent), transparent);
+    mask-image: linear-gradient(90deg, transparent 36%, black 56%, black 95%, transparent),
+      linear-gradient(180deg, transparent, black 10%, black 90%, transparent);
+    mask-composite: intersect;
+  }
+  canvas { display: block; width: 100%; height: 100%; }
+  .hero-background[data-full-hero] {
+    mask-image: none;
+    background: radial-gradient(ellipse 24% 46% at 75% 47%, color-mix(in srgb, var(--brand-silver-mist) 5%, transparent), transparent);
+  }
+  @media (min-width: 861px) {
+    canvas[data-visual="flow"] { mask-image: linear-gradient(90deg, transparent 52%, black 60%); }
+  }
+  .motion-toggle {
+    position: absolute;
+    right: var(--gutter);
+    bottom: 28px;
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 1px solid var(--brand-border);
+    border-radius: 50%;
+    background: var(--brand-surface);
+    color: var(--brand-warm-ivory);
+    cursor: pointer;
+    transition: background-color 180ms, border-color 180ms;
+  }
+  .motion-toggle:is(:hover, :focus-visible) { background: var(--brand-raised); border-color: var(--brand-control-border); }
+  .motion-toggle[hidden], canvas[hidden] { display: none; }
+  .motion-toggle :global(.play-icon) { display: none; }
+  .motion-toggle[aria-pressed='true'] :global(.pause-icon) { display: none; }
+  .motion-toggle[aria-pressed='true'] :global(.play-icon) { display: block; }
+  .arc-toggle { bottom: 50%; right: clamp(24px, 4vw, 76px); transform: translateY(50%); }
+  @media (width < 568px) {
+    .hero-background, .motion-toggle { --art-height: clamp(280px, 88vw, 440px); }
+    .hero-background {
+      position: relative;
+      inset: auto;
+      margin-inline: calc(-1 * var(--gutter));
+      height: var(--art-height);
+      background-position: center;
+      background-image: radial-gradient(ellipse 48% 55% at 50% 48%, color-mix(in srgb, var(--brand-ruby-red) 13%, transparent), transparent);
+      mask-image: linear-gradient(180deg, transparent, black 10%, black 90%, transparent);
+    }
+    /* The slot reserves space below the copy. The particles span the entire hero. */
+    .hero-background[data-full-hero] {
+      position: static;
+      overflow: visible;
+      background: radial-gradient(ellipse 45% 48% at 50% 47%, color-mix(in srgb, var(--brand-silver-mist) 5%, transparent), transparent);
+    }
+    [data-full-hero] canvas { position: absolute; inset: 0; }
+    .motion-toggle { bottom: 6px; right: 8px; }
+    .arc-toggle { bottom: calc(var(--art-height) * 0.44); right: 5vw; }
+  }
+  @media (prefers-reduced-motion: reduce) { .motion-toggle { display: none; } }
+</style>
