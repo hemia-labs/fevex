@@ -146,6 +146,67 @@ its live branch selection. Nest calculates the new groups from the sample data.
 A saved chat URL reopens the latest revision. Ask for «una vista independiente»
 to add another view, or use **Limpiar conversación** to start a new chat.
 
+## Casa Nopal en el Playground
+
+Con Unfol en el directorio hermano `../unfol` y las dependencias instaladas en
+ambos repositorios, ejecuta estos comandos desde Fevex. El ejemplo usa Codex CLI local tras iniciar sesión con `codex login`.
+
+```bash
+bun run prepare:unfol
+FEVEX_PROVIDER=codex FEVEX_UNFOL_DIR="$PWD/examples/nest-api/.fevex/unfol" bun run dev:nest
+```
+
+Inicia `bun run dev:next` en otra terminal y abre [Casa Nopal](http://localhost:3000/?agent=casa-nopal).
+Para usar OpenAI o DeepSeek, configura su clave en Nest y elige el proveedor en `FEVEX_PROVIDER`. El script de
+preparación acepta la ruta del checkout de Unfol y el directorio de salida
+como argumentos opcionales. Por defecto registra todos los componentes de
+`@unfol/zuno`. Nest envía al modelo el catálogo y su JSON Schema. El visor
+monta esas mismas definiciones con el tema de Fevex.
+
+Para usar otro sistema visual, como un registro propio basado en shadcn/ui,
+prepara el ejemplo con `FEVEX_UNFOL_REACT_CATALOG=./ruta/al/registro.tsx`.
+El módulo exporta `version` y `components`, un mapa de definiciones de React
+de Unfol con contrato y función `render` por componente. El script incluye
+todo ese registro tanto en Nest como en el visor. Usa el tema de ese registro
+en el host y vuelve a iniciar Nest después de preparar el bundle.
+
+El modelo decide si responde en el chat o si crea o modifica una vista. Por
+ejemplo, puedes saludar o preguntar cuántas tazas hay en Norte antes de pedir
+una tabla o tarjetas.
+
+1. Pide «Compara el inventario de las tres sucursales con una tabla, un contador
+   de productos bajo mínimo y un selector de sucursal».
+2. Pide «Agrega el filtro de producto». Selecciona **Norte** y **Plato Olivo**.
+   La tabla y los indicadores se actualizan con el inventario filtrado.
+3. Pide «Sustituye la tabla por tarjetas y muestra solo los productos bajo
+   mínimo». La vista compone una plantilla que se repite para cada producto.
+
+**Ver respuesta del modelo en vivo** muestra los deltas SSE de cada turno.
+Unfol valida la especificación completa y la muestra en el mensaje que la
+generó. **Ver especificación** muestra el documento de esa versión.
+
+Al recargar la URL del chat, el Playground recupera los mensajes y sus vistas
+en el mismo orden. Las nuevas revisiones parten de la última vista válida y
+heredan los filtros de sucursal y producto guardados en la URL del chat.
+Las vistas de Casa Nopal generadas con el catálogo original se siguen abriendo.
+Si una revisión sigue en curso, el Playground vuelve a escuchar sus eventos
+y aplica el resultado cuando termina. Desde ahí puedes seguir pidiendo cambios.
+
+### Acceptance checks
+
+CI uses the Unfol commit pinned in [Framework validation](../../.github/workflows/test-framework.yml).
+Install both workspaces with their frozen lockfiles. In Unfol, run
+`pnpm exec playwright install chromium` and then
+`FEVEX_REPO=/absolute/path/to/fevex pnpm test:e2e:fevex --reporter=list,./e2e-fevex/required-flows-reporter.ts`.
+This builds the Fevex dependencies and exercises data views, sales and ERP recovery.
+
+From Fevex, run `bun run prepare:unfol /absolute/path/to/unfol` and
+`bun run --cwd examples/next-playground test:inventory`. The tests use ports
+3290 and 3291, isolated data and deterministic model output. They exercise
+the actual Unfol Generator, React renderer, ZUNO filters, chat revisions,
+reload and legacy catalog support. Rebuild the bundles and restart Nest after
+updating Unfol or the inventory catalog.
+
 ## ERP order review in the Fevex Playground
 
 Start the Unfol host and open [Reasignación de pedidos](http://localhost:3000/erp-review)

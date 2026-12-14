@@ -1,7 +1,32 @@
 import type { ModelGateway, ToolCall } from '@fevex/core';
 import { erpCreateReviewTool, erpGetAssignmentsTool, erpListPendingTool, simulatedReviewSpec } from '../../unfol/erp-review';
+import { inventoryModelAgent } from './casa-nopal';
+import { casaNopalViewId } from '../../unfol/casa-nopal';
 import { composeViewToolName } from '../../unfol/data-views';
 import { requiredSalesNodes } from '../../unfol/sales';
+
+function inventoryProposal(revision: boolean) {
+  function selector(key: string, label: string, action: string) {
+    const value = `state.${key}`;
+    return {
+      id: key, type: 'Select', props: { label },
+      bind: { value, options: `data.inventory.${key}Options` },
+      on: { change: { action, args: { [key]: { from: value } } } },
+    };
+  }
+  return {
+    schemaVersion: '1.2', id: casaNopalViewId, state: { branch: 'all', product: 'all' },
+    root: {
+      id: 'inventory', type: 'Stack', children: [
+        selector('branch', 'Sucursal', 'inventory.setBranch'),
+        ...(revision ? [selector('product', 'Producto', 'inventory.setProduct')] : []),
+        { id: 'count', type: 'Metric', props: { label: 'Bajo mínimo' }, bind: { value: 'data.inventory.metrics.lowStock' } },
+        { id: 'table', type: 'Table', props: { label: 'Inventario' },
+          bind: { rows: 'data.inventory.rows', columns: 'data.inventory.columns' } },
+      ],
+    },
+  };
+}
 
 type Call = 'createView' | 'generate' | 'agentModel' | 'generatorModel';
 
@@ -45,6 +70,15 @@ export class UnfolFixture {
     const fixture = this;
     return {
       async *stream({ messages, tools }) {
+        if (!tools?.length && messages[0]?.content === inventoryModelAgent(false).instructions) {
+          const input = JSON.parse(messages.at(-1)!.content);
+          const output = input.prompt === 'Hola'
+            ? { reply: '¿Qué quieres consultar del inventario?' }
+            : { spec: inventoryProposal(Boolean(input.previousSpec)) };
+          yield { type: 'output.delta', delta: JSON.stringify(output) };
+          yield { type: 'completed', result: { output, usage: { outputTokens: 300 } } };
+          return;
+        }
         const dataView = tools?.some(({ name }) => name === composeViewToolName);
         if (dataView) fixture.dataViewModelCalls++;
         else fixture.record('agentModel');

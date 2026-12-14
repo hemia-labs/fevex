@@ -3,8 +3,9 @@ import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { defineAgent, defineTool, type Fevex, type ModelGateway, type RunRecord } from '@fevex/core';
+import { defineAgent, defineTool, type Fevex, type JsonValue, type ModelGateway, type RunRecord } from '@fevex/core';
 import { z } from 'zod';
+import { casaNopalAnswer, casaNopalName } from '../../unfol/casa-nopal';
 import {
   dashboardFilename, isMonth, readDashboardEvent, requiredSalesNodes, salesAgentName, salesCapability, salesDataShape,
   type DashboardReference,
@@ -46,6 +47,7 @@ type Generated = { ok: true; spec: unknown } | {
   message: string;
 };
 type PackedGenerator<TRequest> = {
+  prepareGeneration(request: TRequest): { schema: Record<string, JsonValue> };
   createGenerator(complete: (request: TRequest) => Promise<unknown>):
     (request: TRequest) => Promise<Generated>;
 };
@@ -131,6 +133,10 @@ export class UnfolChat {
         run_id TEXT NOT NULL, tool_call_id TEXT NOT NULL, month TEXT NOT NULL,
         PRIMARY KEY (run_id, tool_call_id)
       );
+      CREATE TABLE IF NOT EXISTS casa_nopal_turns (
+        run_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, prompt TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS casa_nopal_turns_session ON casa_nopal_turns(session_id);
     `);
   }
 
@@ -138,6 +144,42 @@ export class UnfolChat {
     if ('agentName' in run && [salesAgentName, dataViewsAgentName].includes(run.agentName) && typeof input === 'string') {
       this.db.run('INSERT OR IGNORE INTO unfol_turns VALUES (?, ?, ?)', [run.id, run.sessionId, input]);
     }
+    if (run.kind === 'workflow' && run.workflowName === casaNopalName
+      && input && typeof input === 'object' && 'prompt' in input && typeof input.prompt === 'string') {
+      this.db.run('INSERT OR IGNORE INTO casa_nopal_turns VALUES (?, ?, ?)', [run.id, run.sessionId, input.prompt]);
+    }
+  }
+
+  async casaNopalHistory(
+    fevex: { getRun(runId: string): Promise<RunRecord<JsonValue> | undefined> }, sessionId: string, authorization?: string,
+  ) {
+    this.requireSession(sessionId, authorization, { kind: 'workflow', name: casaNopalName });
+    const turns = this.db.query<Turn, [string]>(
+      'SELECT run_id AS runId, prompt FROM casa_nopal_turns WHERE session_id = ? ORDER BY rowid',
+    ).all(sessionId);
+    if (!turns.length) throw new NotFoundException('No se encontró esta conversación de Casa Nopal.');
+    const runs = await Promise.all(turns.map(({ runId }) => fevex.getRun(runId)));
+    // The journal already persists the validated workflow output for each turn.
+    let spec: JsonValue | undefined;
+    const history = turns.map(({ runId, prompt }, index) => {
+      const run = runs[index];
+      const output = run?.status === 'completed' ? run.output : undefined;
+      let answer = run?.error ?? '';
+      let turnSpec: JsonValue | undefined;
+      if (output && typeof output === 'object' && !Array.isArray(output)) {
+        if (typeof output.answer === 'string') answer = output.answer;
+        if (output.spec) {
+          if (!answer) answer = casaNopalAnswer(spec !== undefined);
+          turnSpec = spec = output.spec;
+        }
+      }
+      return {
+        runId, prompt, answer, spec: turnSpec, status: run?.status,
+        startedAt: run?.createdAt,
+        completedAt: run?.status === 'running' ? undefined : run?.updatedAt,
+      };
+    });
+    return { turns: history, spec };
   }
 
   async history(fevex: Fevex, sessionId: string, authorization?: string) {
@@ -204,13 +246,16 @@ export class UnfolChat {
   }
 
   authorizeDataView(sessionId: string, authorization?: string) {
-    this.requireSession(sessionId, authorization, dataViewsAgentName);
+    this.requireSession(sessionId, authorization, { kind: 'agent', name: dataViewsAgentName });
   }
 
-  private requireSession(sessionId: string, authorization?: string, agent = salesAgentName) {
+  private requireSession(
+    sessionId: string, authorization?: string,
+    target: { kind: 'agent' | 'workflow'; name: string } = { kind: 'agent', name: salesAgentName },
+  ) {
     const context = resolveDemoContext(authorization, demoAuthEnabled());
     if (!context) throw new UnauthorizedException();
-    if (!this.authorization.authorize({ action: 'start', kind: 'agent', name: agent, sessionId, context })) {
+    if (!this.authorization.authorize({ action: 'start', ...target, sessionId, context })) {
       throw new ForbiddenException();
     }
   }

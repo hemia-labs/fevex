@@ -43,6 +43,8 @@ import type { ElicitationRequest } from '@fevex/core/runtime';
 import { createFevexHttpClient, FevexHttpError } from '@fevex/core/http/client';
 import { loadDashboardHistory, UnfolDashboard } from '@/components/unfol-dashboard';
 import { dataViewsAgentName } from '../../unfol/data-views';
+import { CasaNopalView, loadCasaNopalHistory } from '@/components/casa-nopal-view';
+import { casaNopalAnswer, casaNopalContextTurns, casaNopalName } from '../../unfol/casa-nopal';
 import { readDashboardEvent, salesAgentName, type DashboardReference } from '../../unfol/sales';
 import { ApprovalDecisionCard } from '@/components/approval-decision-card';
 import { BrowserPreview } from '@/components/browser-preview';
@@ -69,6 +71,7 @@ type Message = {
   role: 'assistant' | 'user';
   content: JsonValue;
   dashboards?: DashboardReference[];
+  inventorySpec?: JsonValue;
   tools?: ToolActivity[];
   drafts?: DraftActivity[];
   startedAt?: number;
@@ -180,6 +183,7 @@ export default function Home() {
   const [rightPanelWidth, setRightPanelWidth] = useState(300);
   const [sessionId, setSessionId] = useState<string>();
   const [activeRunId, setActiveRunId] = useState<string>();
+  const [inventoryDraft, setInventoryDraft] = useState('');
   const [now, setNow] = useState(Date.now());
   const runControllerRef = useRef<AbortController>(null);
   const scrollerRef = useRef<HTMLElement>(null);
@@ -187,6 +191,9 @@ export default function Home() {
   const rightPanelRef = useRef<HTMLElement>(null);
   const stickToBottomRef = useRef(true);
   const selectedRunnable = runnables.find((item) => runnableId(item) === selectedRunnableId);
+  const isCasaNopal = selectedRunnable?.name === casaNopalName;
+  const latestInventoryMessage = isCasaNopal ? messages.findLast((message) => message.inventorySpec !== undefined) : undefined;
+  const inventorySpec = latestInventoryMessage?.inventorySpec;
   const selectedModel = models.find((item) => item.id === selectedModelId);
   const efforts = selectedModel?.efforts ?? ['provider-default'];
   const selectedModelLabel = selectedModel?.model ?? selectedModel?.id ?? 'Modelo';
@@ -229,6 +236,15 @@ export default function Home() {
   }, [isRunning]);
 
   useEffect(() => {
+    if (!isCasaNopal) return;
+    const narrow = window.matchMedia('(max-width: 560px)');
+    const fitConversation = () => { if (narrow.matches) setSidebarCollapsed(true); };
+    fitConversation();
+    narrow.addEventListener('change', fitConversation);
+    return () => narrow.removeEventListener('change', fitConversation);
+  }, [isCasaNopal]);
+
+  useEffect(() => {
     const controller = new AbortController();
 
     async function loadRunnables() {
@@ -256,33 +272,49 @@ export default function Home() {
           ...nextWorkflows.map((workflow) => ({ ...workflow, kind: 'workflow' as const })),
         ];
         setRunnables(nextRunnables);
-        const requestedAgent = new URLSearchParams(window.location.search).get('agent')
+        const params = new URLSearchParams(window.location.search);
+        const requestedAgent = params.get('agent')
           ?? (window.location.pathname === '/slack' ? 'slack-support' : null);
         const preferred = requestedAgent
           ? nextRunnables.find((runnable) => runnable.name === requestedAgent)
           : undefined;
         setModels(nextModels);
-        setSelectedModelId(nextModels[0]?.id ?? '');
-        setSelectedEffort(nextModels[0]?.efforts[0] ?? 'provider-default');
+        const inventoryChat = preferred?.name === casaNopalName;
+        const savedModel = inventoryChat ? nextModels.find(({ id }) => id === params.get('model')) : undefined;
+        const model = savedModel ?? nextModels[0];
+        const savedEffort = savedModel?.efforts.find((effort) => effort === params.get('effort'));
+        setSelectedModelId(model?.id ?? '');
+        setSelectedEffort(savedEffort ?? model?.efforts[0] ?? 'provider-default');
         setSelectedRunnableId(preferred ? runnableId(preferred) : nextRunnables[0] ? runnableId(nextRunnables[0]) : '');
-        const chat = new URLSearchParams(window.location.search).get('chat');
-        if (preferred && [salesAgentName, dataViewsAgentName].includes(preferred.name) && chat) {
-          const turns = await loadDashboardHistory(apiUrl, chat, controller.signal);
+        const chat = params.get('chat');
+        if (chat && preferred && [salesAgentName, dataViewsAgentName, casaNopalName].includes(preferred.name)) {
+          const { turns, spec } = inventoryChat
+            ? await loadCasaNopalHistory(apiUrl, chat, controller.signal)
+            : { turns: await loadDashboardHistory(apiUrl, chat, controller.signal), spec: undefined };
           if (controller.signal.aborted) return;
           setSessionId(chat);
           let restored = turns.flatMap((turn): Message[] => [
             { role: 'user', content: turn.prompt },
-            { role: 'assistant', content: turn.answer, status: turn.status, runId: turn.runId, sessionId: chat },
+            {
+              role: 'assistant', content: turn.answer, status: turn.status, runId: turn.runId, sessionId: chat,
+              ...('dashboards' in turn ? {} : {
+                inventorySpec: turn.spec,
+                startedAt: turn.startedAt ? Date.parse(turn.startedAt) : undefined,
+                completedAt: turn.completedAt ? Date.parse(turn.completedAt) : undefined,
+              }),
+            },
           ]);
           for (const turn of turns) {
-            for (const card of turn.dashboards) restored = attachDashboard(restored, card);
+            if ('dashboards' in turn) {
+              for (const card of turn.dashboards) restored = attachDashboard(restored, card);
+            }
           }
           setMessages(restored);
           const activeTurn = turns.at(-1);
           if (activeTurn?.status === 'running') {
             setActiveRunId(activeTurn.runId);
             setIsRunning(true);
-            void observeRunToTerminal(activeTurn.runId, controller)
+            void observeRunToTerminal(activeTurn.runId, controller, undefined, preferred?.name, spec !== undefined)
               .catch((error) => {
                 if (controller.signal.aborted) return;
                 appendAssistantError(toErrorMessage(error));
@@ -342,17 +374,24 @@ export default function Home() {
     };
   }, []);
 
-  async function observeRunToTerminal(runId: string, controller: AbortController, after?: string) {
+  async function observeRunToTerminal(
+    runId: string, controller: AbortController, after?: string,
+    runnableName = selectedRunnable?.name, revisingInventory = inventorySpec !== undefined,
+  ) {
     let terminal = false;
+    const inventoryRun = runnableName === casaNopalName;
 
     for await (const agentEvent of client.observeRun(runId, { signal: controller.signal, after })) {
         if (controller.signal.aborted) return;
         recordAssistantEvent(agentEvent);
 
-        if (agentEvent.type === 'model.output.delta' && selectedRunnable?.name !== 'research') {
+        if (agentEvent.type === 'model.output.delta' && inventoryRun) {
+          const delta = agentEvent.payload.delta;
+          setInventoryDraft((draft) => draft + delta);
+        } else if (agentEvent.type === 'model.output.delta' && runnableName !== 'research') {
           const delta = readPayloadText(agentEvent.payload, 'delta');
           const workflowStepId = readPayloadText(agentEvent.payload, 'workflowStepId');
-          if (workflowStepId && isResearchStep(selectedRunnable?.name ?? '', workflowStepId)) {
+          if (workflowStepId && isResearchStep(runnableName ?? '', workflowStepId)) {
             appendAssistantDraftDelta(
               workflowStepId,
               workflowDraftName(agentEvent.payload),
@@ -390,6 +429,7 @@ export default function Home() {
           );
         }
         if (agentEvent.type === 'workflow.step.started') {
+          if (inventoryRun) setInventoryDraft('');
           setAssistantTool(
             readPayloadText(agentEvent.payload, 'stepId'),
             workflowStepName(agentEvent.payload),
@@ -452,7 +492,13 @@ export default function Home() {
         }
         if (agentEvent.type === 'run.completed' || agentEvent.type === 'workflow.run.completed') {
           terminal = true;
-          setAssistantAnswer(agentEvent.payload.output);
+          const output = agentEvent.payload.output;
+          if (inventoryRun && output && typeof output === 'object' && !Array.isArray(output)) {
+            setAssistantAnswer(typeof output.answer === 'string' ? output.answer
+              : output.spec ? casaNopalAnswer(revisingInventory) : output, output.spec);
+          } else {
+            setAssistantAnswer(output);
+          }
           completeAssistant(
             'completed',
             eventTime(agentEvent),
@@ -469,13 +515,13 @@ export default function Home() {
     setSelectedModelId(id);
     const nextModel = models.find((item) => item.id === id);
     setSelectedEffort(nextModel?.efforts[0] ?? 'provider-default');
-    resetConversation();
+    if (!isCasaNopal) resetConversation();
   }
 
   function selectEffort(effort: ReasoningEffort) {
     if (effort === selectedEffort) return;
     setSelectedEffort(effort);
-    resetConversation();
+    if (!isCasaNopal) resetConversation();
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -497,13 +543,21 @@ export default function Home() {
       },
     ]);
     setInput('');
+    if (isCasaNopal) setInventoryDraft('');
     setIsRunning(true);
     const controller = new AbortController();
     runControllerRef.current = controller;
 
     try {
+      const conversation = isCasaNopal ? messages.flatMap(({ role, content, status }) => (
+        typeof content === 'string' && content && (role === 'user' || status === 'completed')
+          ? [{ role, content }] : []
+      )).slice(-casaNopalContextTurns) : undefined;
       const request = {
-        input: content,
+        input: isCasaNopal ? {
+          prompt: content, ...(inventorySpec ? { previousSpec: inventorySpec } : {}),
+          ...(conversation?.length ? { conversation } : {}),
+        } : content,
         ...(selectedModelId ? { model: selectedModelId } : {}),
         ...(selectedEffort ? { reasoning: selectedEffort } : {}),
         ...(sessionId ? { sessionId } : {}),
@@ -513,8 +567,16 @@ export default function Home() {
           ? await client.startWorkflow(selectedRunnable.name, request)
           : await client.startRun(selectedRunnable.name, request);
       setSessionId(run.sessionId);
-      if ([salesAgentName, dataViewsAgentName].includes(selectedRunnable.name)) {
+      if ([salesAgentName, dataViewsAgentName, casaNopalName].includes(selectedRunnable.name)) {
         const url = new URL(window.location.href);
+        if (isCasaNopal) {
+          if (url.searchParams.get('chat') !== run.sessionId) {
+            url.searchParams.delete('branch');
+            url.searchParams.delete('product');
+          }
+          url.searchParams.set('model', selectedModelId);
+          url.searchParams.set('effort', selectedEffort);
+        }
         url.searchParams.set('agent', selectedRunnable.name);
         url.searchParams.set('chat', run.sessionId);
         window.history.replaceState(null, '', url);
@@ -840,12 +902,12 @@ export default function Home() {
     });
   }
 
-  function setAssistantAnswer(content: JsonValue) {
+  function setAssistantAnswer(content: JsonValue, spec?: JsonValue) {
     setMessages((current) => {
       const next = [...current];
       const last = next[next.length - 1];
       if (last?.role !== 'assistant') return current;
-      next[next.length - 1] = { ...last, content };
+      next[next.length - 1] = { ...last, content, ...(spec !== undefined ? { inventorySpec: spec } : {}) };
       return next;
     });
   }
@@ -956,11 +1018,18 @@ export default function Home() {
     const url = new URL(window.location.href);
     if (url.searchParams.has('chat')) {
       url.searchParams.delete('chat');
+      if (url.searchParams.get('agent') === casaNopalName) {
+        url.searchParams.delete('branch');
+        url.searchParams.delete('product');
+        url.searchParams.delete('model');
+        url.searchParams.delete('effort');
+      }
       window.history.replaceState(null, '', url);
     }
     setMessages([]);
     setSessionId(undefined);
     setInput('');
+    setInventoryDraft('');
   }
 
   function toggleRightPanel() {
@@ -1162,6 +1231,11 @@ export default function Home() {
                       <RunActivityPanel debug={debug} message={message} now={now} />
                     )}
                     <MessageContent content={message.content} />
+                    {isCasaNopal && message.role === 'assistant' && (message.inventorySpec !== undefined || message.status === 'running') && (
+                      <CasaNopalView apiUrl={apiUrl} sessionId={message.sessionId} spec={message.inventorySpec}
+                        draft={message.status === 'running' ? inventoryDraft : ''} running={message.status === 'running'}
+                        rememberFilters={message === latestInventoryMessage} />
+                    )}
                     {message.sessionId && message.dashboards?.map((card) => (
                       <UnfolDashboard key={`${card.runId}:${card.toolCallId}`} apiUrl={apiUrl} sessionId={message.sessionId!} card={card} />
                     ))}
@@ -1226,7 +1300,7 @@ export default function Home() {
                     event.currentTarget.form?.requestSubmit();
                   }
                 }}
-                placeholder="Escribe al ejemplo seleccionado..."
+                placeholder={isCasaNopal && inventorySpec ? 'Pide un cambio en la vista de inventario...' : 'Escribe al ejemplo seleccionado...'}
                 rows={1}
                 value={input}
               />

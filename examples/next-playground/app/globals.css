@@ -2,7 +2,30 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
+@source "../.fevex/casa-nopal.mjs";
+
 @custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-zuno-success: var(--inventory-success);
+  --color-zuno-success-surface: color-mix(in srgb, var(--inventory-success) 14%, var(--background));
+  --color-zuno-info: var(--inventory-info);
+  --color-zuno-info-surface: color-mix(in srgb, var(--inventory-info) 14%, var(--background));
+  --color-zuno-error: var(--destructive);
+  --color-zuno-error-surface: color-mix(in srgb, var(--destructive) 14%, var(--background));
+  --color-zuno-destructive-solid: var(--destructive);
+  --color-zuno-destructive-solid-foreground: var(--background);
+  --color-zuno-warning-surface: var(--inventory-warning-surface);
+  --color-zuno-warning: var(--inventory-warning);
+}
+
+.casa-nopal {
+  --zuno-duration-fast: 120ms;
+  --inventory-success: light-dark(#15803d, #86efac);
+  --inventory-info: light-dark(#1d4ed8, #93c5fd);
+  --inventory-warning-surface: #402a19;
+  --inventory-warning: #ffcc95;
+}
 
 :root {
   color-scheme: dark;

@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createResearchConnections, createResearchFixtures } from '../../research/agent';
 import { evaluateResearch } from '../../research/evaluation';
@@ -37,6 +38,7 @@ import { composeDataViewTool, createCodexDataViewModel, dataViewsAgent, dataView
 import { UnfolFixture } from './unfol.fixture';
 import { ErpReviews } from './erp-review';
 import { erpAgents } from './erp-agents';
+import { inventoryModelAgent, casaNopalWorkflow, casaNopalWorkflowCatalog } from './casa-nopal';
 import { erpAgentWorkflow, erpPlanningAgent, erpReviewWorkflow, erpVerificationAgent } from '../../unfol/erp-review';
 import {
   agentCatalog,
@@ -73,6 +75,9 @@ export class FevexService {
   readonly previewFrameSource: PreviewFrameSource;
 
   readonly unfolDirectory = process.env.FEVEX_UNFOL_DIR;
+  readonly casaNopalBundle = this.unfolDirectory && resolve(this.unfolDirectory, 'casa-nopal.mjs');
+  private readonly casaNopalEnabled = this.unfolDirectory && this.casaNopalBundle
+    && existsSync(this.casaNopalBundle) && existsSync(resolve(this.unfolDirectory, 'casa-nopal-catalog.json'));
   private readonly unfol?: UnfolChat;
   private readonly erpReviews?: ErpReviews;
 
@@ -137,13 +142,21 @@ export class FevexService {
     }
     const openai = configured.models.openai;
     const agentReview = openai && this.erpReviews;
+    const casaNopalModelAgent = inventoryModelAgent(Boolean(configured.models.codex));
     this.fevex = createFevex({
       models: configured.models,
-      agents: [...agents, ...(createView ? [unfolAgent] : []), ...(composeView ? [dataViewsAgent] : []), ...(agentReview ? erpAgents : [])],
+      agents: [
+        ...agents,
+        ...(createView ? [unfolAgent] : []),
+        ...(composeView ? [dataViewsAgent] : []),
+        ...(agentReview ? erpAgents : []),
+        ...(this.casaNopalEnabled ? [casaNopalModelAgent] : []),
+      ],
       workflows: [
         ...workflows,
         ...(this.erpReviews ? [this.erpReviews.workflow()] : []),
         ...(agentReview ? [agentReview.agentWorkflow()] : []),
+        ...(this.casaNopalEnabled ? [casaNopalWorkflow(this.unfolDirectory!)] : []),
       ],
       tools: [...tools, ...(createView ? [createView] : []), ...(composeView ? [composeView] : []), ...(agentReview ? agentReview.agentTools(openai) : [])],
       artifacts,
@@ -166,7 +179,8 @@ export class FevexService {
       fevex: this.fevex,
       maxConnections: envPositiveInteger('FEVEX_MAX_CONNECTIONS', 64),
       authorize: (access) =>
-        !(access.action === 'start' && internalErpRuns.has(access.name)) && this.authorization.authorize(access),
+        !(access.action === 'start' && (internalErpRuns.has(access.name) || access.name === casaNopalModelAgent.name))
+        && this.authorization.authorize(access),
       artifacts,
       artifactCatalog,
       authorizeArtifact: async (access) => {
@@ -206,6 +220,11 @@ export class FevexService {
 
   unfolHistory(sessionId: string, authorization?: string) {
     return this.requireUnfol().history(this.fevex, sessionId, authorization);
+  }
+
+  casaNopalHistory(sessionId: string, authorization?: string) {
+    if (!this.casaNopalEnabled) throw new NotFoundException();
+    return this.requireUnfol().casaNopalHistory(this.fevex, sessionId, authorization);
   }
 
   unfolSales(sessionId: string, month: unknown, authorization?: string) {
@@ -270,7 +289,8 @@ export class FevexService {
   }
 
   listWorkflows() {
-    return workflowCatalog.map(({ name, label, description, instructions, examples }) => ({
+    const catalog = this.casaNopalEnabled ? [...workflowCatalog, casaNopalWorkflowCatalog] : workflowCatalog;
+    return catalog.map(({ name, label, description, instructions, examples }) => ({
       name,
       label,
       description,

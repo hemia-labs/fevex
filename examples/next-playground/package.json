@@ -6,7 +6,8 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "bun test lib/*.test.ts"
+    "test": "bun test lib/*.test.ts",
+    "test:inventory": "playwright test"
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",
@@ -29,6 +30,7 @@
     "tw-animate-css": "^1.4.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.1",
     "@tailwindcss/postcss": "^4.3.3",
     "@types/node": "^26.1.1",
     "@types/react": "^19.2.17",

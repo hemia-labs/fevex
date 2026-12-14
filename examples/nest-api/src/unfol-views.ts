@@ -200,7 +200,10 @@ export function createCodexDataViewModel(directory: string): ModelGateway {
         const { completeWithCodex } = await loadViews(directory);
         const source = messages.map(({ content }) => content).join('\n');
         // The prepared contract already contains the per-view JSON Schema in the user message.
-        const output = JSON.parse(await completeWithCodex({ prompt: source, schema: outputSchema }, signal));
+        const answer = await completeWithCodex({ prompt: source, schema: outputSchema }, signal);
+        if (Buffer.byteLength(answer) > 64 * 1024) throw new Error('La respuesta de Codex supera los 64 KiB.');
+        const output = JSON.parse(answer);
+        yield { type: 'output.delta', delta: JSON.stringify(output) };
         yield { type: 'completed', result: { output } };
         return;
       }

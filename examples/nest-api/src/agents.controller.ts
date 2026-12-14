@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { createReadStream, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
-  All, BadRequestException, Body, Controller, Get, Headers as RequestHeaders, NotFoundException,
+  All, BadRequestException, Body, Controller, Get, Header, Headers as RequestHeaders, NotFoundException,
   Param, Patch, Post, Query, Req, Res, StreamableFile,
 } from '@nestjs/common';
 import { FevexService } from './fevex.service';
@@ -55,6 +55,19 @@ export class AgentsController {
     const path = resolve(directory, 'runtime.mjs');
     if (!existsSync(path)) throw new NotFoundException();
     return new StreamableFile(createReadStream(path), { type: 'text/javascript; charset=utf-8' });
+  }
+
+  @Get('unfol/casa-nopal.mjs')
+  casaNopalRuntime() {
+    const path = this.fevex.casaNopalBundle;
+    if (!path || !existsSync(path)) throw new NotFoundException();
+    return new StreamableFile(createReadStream(path), { type: 'text/javascript; charset=utf-8' });
+  }
+
+  @Get('unfol/casa-nopal/chat/:sessionId')
+  @Header('Cache-Control', 'no-store')
+  casaNopalHistory(@Param('sessionId') id: string, @RequestHeaders('authorization') auth?: string) {
+    return this.fevex.casaNopalHistory(id, auth);
   }
 
   @Get('unfol/chat/:sessionId')
