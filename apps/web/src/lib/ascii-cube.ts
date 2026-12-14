@@ -1,4 +1,4 @@
-import { drawParticles } from './cube-particles';
+import { drawParticles, type CopyBounds } from './cube-particles';
 
 const { abs, cos, min, max, PI, sin } = Math;
 type Point = [number, number];
@@ -50,7 +50,7 @@ function envelope(t: number) {
 
 export function drawCube(
   ctx: CanvasRenderingContext2D, time: number, width: number, height: number,
-  palette: Palette, { artHeight, copy }: { artHeight: number; copy: DOMRect[] },
+  palette: Palette, { artHeight, copy }: { artHeight: number; copy: CopyBounds[] },
 ) {
   const { ruby, highlight, ivory, silver, black, font } = palette;
   const mobile = width <= 860;

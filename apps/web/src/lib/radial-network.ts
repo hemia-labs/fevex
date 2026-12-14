@@ -1,4 +1,4 @@
-import { drawParticles } from './cube-particles';
+import { drawParticles, type CopyBounds } from './cube-particles';
 
 const { PI, cos, sin, min, max, floor, abs } = Math;
 const deg = PI / 180;
@@ -140,7 +140,7 @@ export function drawArc(
   width: number,
   height: number,
   palette: Palette,
-  { artHeight, copy }: { artHeight: number; copy: DOMRect[] },
+  { artHeight, copy }: { artHeight: number; copy: CopyBounds[] },
 ) {
   const { ruby, highlight, silver, ivory, black, font } = palette;
   // The canvas spans the whole hero. A shorter slot puts the wheel below the copy.
