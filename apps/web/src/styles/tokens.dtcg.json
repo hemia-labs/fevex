@@ -3,7 +3,8 @@
   "color": {
     "obsidian": { "$type": "color", "$value": "#020202" },
     "warm-ivory": { "$type": "color", "$value": "#F4F4F5" },
-    "ruby-red": { "$type": "color", "$value": "#B92432" },
+    "ruby-red": { "$type": "color", "$value": "#E0113B" },
+    "ruby-text": { "$type": "color", "$value": "#FF526F" },
     "graphite": { "$type": "color", "$value": "#1D2024" },
     "silver-mist": { "$type": "color", "$value": "#9CA3AF" }
   },

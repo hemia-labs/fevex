@@ -72,15 +72,6 @@
 :root {
   --ease-soft: cubic-bezier(0.4, 0, 0.2, 1);
   --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
-  --space-4: 4px;
-  --space-8: 8px;
-  --space-16: 16px;
-  --space-24: 24px;
-  --space-32: 32px;
-  --space-48: 48px;
-  --space-64: 64px;
-  --space-96: 96px;
-  --space-128: 128px;
   --background: var(--brand-warm-ivory);
   --foreground: var(--brand-obsidian);
   --card: color-mix(in oklab, var(--brand-warm-ivory) 88%, white);
